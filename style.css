@@ -120,6 +120,10 @@ body:not(.kbd) .cell.cursor { outline: none; }
 .filter input { flex: 1; height: 56px; accent-color: #38bdf8; touch-action: none; }
 .filter input::-webkit-slider-thumb { width: 40px; height: 40px; }
 
+.fs-btn svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; display: block; margin: auto; }
+.fs-btn .fs-out, body.is-fs .fs-btn .fs-in { display: none; }
+body.is-fs .fs-btn .fs-out { display: block; }
+
 /* ---------- mes morceaux ---------- */
 .panel { background: #0b0b12e6; z-index: 20; padding: 16px; }
 .panel-box {

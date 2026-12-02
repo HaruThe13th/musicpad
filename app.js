@@ -167,6 +167,7 @@ const els = {
   surprise: $('surprise'), clear: $('clear'), grid: $('grid'), fx: $('fx'), filter: $('filter'),
   songs: $('songs'), songsPanel: $('songsPanel'), songsClose: $('songsClose'), slots: $('slots'),
   modeSave: $('modeSave'), modeOpen: $('modeOpen'),
+  fullscreen: $('fullscreen'),
   exportBtn: $('exportBtn'), importBtn: $('importBtn'), importFile: $('importFile'), ioMsg: $('ioMsg'),
 };
 const cells = [];
@@ -471,6 +472,16 @@ function importSongs(file) {
   reader.readAsText(file);
 }
 
+// ---------- plein écran ----------
+function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement; }
+function toggleFullscreen() {
+  const root = document.documentElement;
+  if (fsElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else (root.requestFullscreen || root.webkitRequestFullscreen).call(root)?.catch?.(() => {});
+}
+function updateFullscreen() { document.body.classList.toggle('is-fs', !!fsElement()); }
+['fullscreenchange', 'webkitfullscreenchange'].forEach((t) => document.addEventListener(t, updateFullscreen));
+
 // ---------- clavier ----------
 function moveCursor(dr, dc) {
   cells[cursor.r][cursor.c].classList.remove('cursor');
@@ -503,6 +514,7 @@ window.addEventListener('keydown', (e) => {
     case 'w': case 'z': setKit('disco'); break;
     case 'e': setKit('espace'); break;
     case 'm': openSongs(); break;
+    case 'f': toggleFullscreen(); break;
     case '+': case '=': setBpm(state.bpm + BPM_STEP); break;
     case '-': setBpm(state.bpm - BPM_STEP); break;
   }
@@ -539,6 +551,8 @@ els.faster.addEventListener('click', () => setBpm(state.bpm + BPM_STEP));
 els.surprise.addEventListener('click', surprise);
 els.clear.addEventListener('click', askClear);
 els.songs.addEventListener('click', openSongs);
+if (document.fullscreenEnabled || document.webkitFullscreenEnabled) els.fullscreen.addEventListener('click', toggleFullscreen);
+else els.fullscreen.hidden = true;
 els.songsClose.addEventListener('click', closeSongs);
 els.songsPanel.addEventListener('click', (e) => { if (e.target === els.songsPanel) closeSongs(); });
 els.modeSave.addEventListener('click', () => setSongMode('save'));

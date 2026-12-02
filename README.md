@@ -6,7 +6,12 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 ## Lancer
 
 - **En ligne** : https://haruthe13th.github.io/musicpad/ — après une première visite, le site marche aussi sans connexion.
-- **Sur l'ordinateur** : double-cliquer sur `index.html`, ou lancer `./lancer.sh`. Aucune installation, aucun serveur.
+- **Sur l'ordinateur, comme une application** : `./lancer.sh` (ou `./lancer.sh --fullscreen`). MusicPad s'ouvre dans sa propre fenêtre, sans barre de navigateur.
+  - Il utilise WebKitGTK, le moteur web déjà présent sur Ubuntu : bien plus léger que Chrome ou Firefox. S'il manque : `sudo apt install gir1.2-webkit2-4.1`.
+  - Sinon il prend Chrome ou Chromium en mode « app », et en dernier recours le navigateur par défaut.
+  - Pour l'avoir dans le menu des applications : `cp musicpad.desktop ~/.local/share/applications/` (le chemin du dossier est écrit dedans : à modifier si MusicPad est ailleurs que dans `/home/h13/prog/musicpad`).
+  - F11 bascule la fenêtre en plein écran.
+- **Dans un navigateur** : double-cliquer sur `index.html`. Aucune installation, aucun serveur.
 
 ## Jouer
 
@@ -19,6 +24,7 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 - **🐢 120 🐇** : vitesse (80 à 140).
 - **🎲** : une boucle au hasard. **🗑️** : tout effacer (appuyer deux fois).
 - **Pads du bas** : effets à jouer en direct par-dessus la boucle.
+- **Bouton plein écran** (en haut à droite) : l'appli prend tout l'écran ; Échap ou le même bouton pour sortir.
 - **🌊 Filtre** : glisser vers la gauche pour « étouffer » le son, comme dans la French Touch.
 
 La boucle en cours est retenue d'une fois sur l'autre (stockage du navigateur).
@@ -42,6 +48,7 @@ Attention : effacer les données du navigateur efface aussi les morceaux qui n'o
 | 1 à 8 (ou & é " ' ( - è _) | effets |
 | A / Z / E | kit Robot / Disco / Espace |
 | M | mes morceaux (Échap pour fermer) |
+| F | plein écran |
 | + / − (pavé numérique) | vitesse |
 
 ## Les sons
@@ -57,4 +64,5 @@ Si les icônes s'affichent comme des carrés, installer une police emoji : `sudo
 - `style.css` : l'apparence
 - `app.js` : la grille, le séquenceur, le clavier
 - `sounds.js` : la banque de sons
+- `lancer.sh`, `musicpad-app.py`, `musicpad.desktop`, `icone.svg` : ouvrir MusicPad comme une application
 - `sw.js` : garde l'appli en mémoire pour l'utiliser hors ligne depuis le site

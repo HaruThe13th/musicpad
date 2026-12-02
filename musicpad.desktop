@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MusicPad
+Comment=Faire des boucles avec des pads lumineux
+Exec=/home/h13/prog/musicpad/lancer.sh --fullscreen
+Icon=/home/h13/prog/musicpad/icone.svg
+Terminal=false
+Categories=AudioVideo;Audio;Education;
