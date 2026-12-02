@@ -25,7 +25,7 @@ fi
 for b in chromium chromium-browser google-chrome-stable google-chrome; do
   if command -v "$b" >/dev/null 2>&1; then
     case " $* " in *" --fullscreen "*) K="--start-fullscreen" ;; *) K="" ;; esac
-    exec "$b" --app="file://$DIR/index.html" --user-data-dir="$HOME/.local/share/musicpad/chrome" \
+    exec "$b" --app="file://$DIR/index.html?app=1" --user-data-dir="$HOME/.local/share/musicpad/chrome" \
       --no-first-run --autoplay-policy=no-user-gesture-required $K
   fi
 done

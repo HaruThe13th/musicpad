@@ -56,6 +56,8 @@ Window {
         settings.playbackRequiresUserGesture: false
         settings.localContentCanAccessFileUrls: true
         settings.localStorageEnabled: true
+        // le bouton 🚪 de l'appli appelle window.close()
+        onWindowCloseRequested: Qt.quit()
         onFullScreenRequested: function(request) {
             request.accept()
             win.visibility = request.toggleOn ? Window.FullScreen : Window.Maximized
@@ -64,8 +66,12 @@ Window {
             if (!win.selfTest || info.status !== WebEngineView.LoadSucceededStatus) return
             view.runJavaScript(
                 "(function(){localStorage.setItem('mp-selftest','ok');" +
-                "return document.querySelectorAll('.cell').length + ' cases, localStorage ' + localStorage.getItem('mp-selftest') + ', AudioContext ' + (typeof AudioContext)})()",
-                function(r) { console.log("SELFTEST " + r); Qt.quit() })
+                "return document.querySelectorAll('.cell').length + ' cases, localStorage ' + localStorage.getItem('mp-selftest') + ', AudioContext ' + (typeof AudioContext) + ', quitter ' + (document.getElementById('quit').hidden ? 'cache' : 'visible')})()",
+                function(r) {
+                    console.log("SELFTEST " + r)
+                    // teste aussi le bouton quitter : deux appuis doivent fermer la fenêtre
+                    view.runJavaScript("document.getElementById('quit').click(); document.getElementById('quit').click();")
+                })
         }
     }
     Shortcut { sequence: "F11"; onActivated: win.toggleFs() }
@@ -84,8 +90,10 @@ def main():
     app.setDesktopFileName("musicpad")
 
     engine = QQmlApplicationEngine()
+    page = QUrl.fromLocalFile(str(HERE / "index.html"))
+    page.setQuery("app=1")
     engine.setInitialProperties({
-        "pageUrl": QUrl.fromLocalFile(str(HERE / "index.html")),
+        "pageUrl": page,
         "startFullscreen": "--fullscreen" in sys.argv,
         "selfTest": os.environ.get("MUSICPAD_SELFTEST") == "1",
     })

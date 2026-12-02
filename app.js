@@ -167,7 +167,7 @@ const els = {
   surprise: $('surprise'), clear: $('clear'), grid: $('grid'), fx: $('fx'), filter: $('filter'),
   songs: $('songs'), songsPanel: $('songsPanel'), songsClose: $('songsClose'), slots: $('slots'),
   modeSave: $('modeSave'), modeOpen: $('modeOpen'),
-  fullscreen: $('fullscreen'),
+  fullscreen: $('fullscreen'), quit: $('quit'),
   exportBtn: $('exportBtn'), importBtn: $('importBtn'), importFile: $('importFile'), ioMsg: $('ioMsg'),
 };
 const cells = [];
@@ -482,6 +482,26 @@ function toggleFullscreen() {
 function updateFullscreen() { document.body.classList.toggle('is-fs', !!fsElement()); }
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((t) => document.addEventListener(t, updateFullscreen));
 
+// ---------- quitter (seulement dans la fenêtre-app lancée par lancer.sh) ----------
+const APP_MODE = new URLSearchParams(location.search).has('app');
+let quitTimer = null;
+function quitNow() {
+  if (playing) stop();
+  if (ctx) ctx.close();
+  window.close();
+}
+function askQuit() {
+  if (els.quit.classList.contains('confirm')) { quitNow(); return; }
+  els.quit.classList.add('confirm');
+  els.quit.textContent = '❓';
+  quitTimer = setTimeout(resetQuit, 2500);
+}
+function resetQuit() {
+  clearTimeout(quitTimer);
+  els.quit.classList.remove('confirm');
+  els.quit.textContent = '🚪';
+}
+
 // ---------- clavier ----------
 function moveCursor(dr, dc) {
   cells[cursor.r][cursor.c].classList.remove('cursor');
@@ -490,6 +510,7 @@ function moveCursor(dr, dc) {
   cells[cursor.r][cursor.c].classList.add('cursor');
 }
 window.addEventListener('keydown', (e) => {
+  if (APP_MODE && e.ctrlKey && (e.key === 'q' || e.key === 'Q')) { e.preventDefault(); quitNow(); return; }
   if (!els.start.classList.contains('hidden')) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); begin(); }
     return;
@@ -551,6 +572,11 @@ els.faster.addEventListener('click', () => setBpm(state.bpm + BPM_STEP));
 els.surprise.addEventListener('click', surprise);
 els.clear.addEventListener('click', askClear);
 els.songs.addEventListener('click', openSongs);
+// dans un navigateur normal on ne peut pas fermer l'onglet : le bouton n'apparaît que dans la fenêtre-app
+if (APP_MODE) {
+  els.quit.hidden = false;
+  els.quit.addEventListener('click', askQuit);
+}
 if (document.fullscreenEnabled || document.webkitFullscreenEnabled) els.fullscreen.addEventListener('click', toggleFullscreen);
 else els.fullscreen.hidden = true;
 els.songsClose.addEventListener('click', closeSongs);

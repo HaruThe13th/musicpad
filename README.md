@@ -24,6 +24,7 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 - **🐢 120 🐇** : vitesse (80 à 140).
 - **🎲** : une boucle au hasard. **🗑️** : tout effacer (appuyer deux fois).
 - **Pads du bas** : effets à jouer en direct par-dessus la boucle.
+- **🚪 Quitter** (seulement dans la fenêtre-app lancée par `lancer.sh`) : appuyer deux fois pour fermer. Ctrl+Q ferme aussi.
 - **Bouton plein écran** (en haut à droite) : l'appli prend tout l'écran ; Échap ou le même bouton pour sortir.
 - **🌊 Filtre** : glisser vers la gauche pour « étouffer » le son, comme dans la French Touch.
 

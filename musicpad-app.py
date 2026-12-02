@@ -55,7 +55,9 @@ def main():
         return False
 
     win.connect("key-press-event", on_key)
-    view.load_uri((HERE / "index.html").as_uri())
+    # le bouton 🚪 de l'appli appelle window.close() : on ferme la fenêtre
+    view.connect("close", lambda _v: win.destroy())
+    view.load_uri((HERE / "index.html").as_uri() + "?app=1")
     win.show_all()
     if state["fs"]:
         win.fullscreen()
