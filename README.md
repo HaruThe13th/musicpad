@@ -5,7 +5,8 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 
 ## Lancer
 
-Double-cliquer sur `index.html`, ou lancer `./lancer.sh`. Aucune installation, aucun serveur.
+- **En ligne** : https://haruthe13th.github.io/musicpad/ — après une première visite, le site marche aussi sans connexion.
+- **Sur l'ordinateur** : double-cliquer sur `index.html`, ou lancer `./lancer.sh`. Aucune installation, aucun serveur.
 
 ## Jouer
 
@@ -56,3 +57,4 @@ Si les icônes s'affichent comme des carrés, installer une police emoji : `sudo
 - `style.css` : l'apparence
 - `app.js` : la grille, le séquenceur, le clavier
 - `sounds.js` : la banque de sons
+- `sw.js` : garde l'appli en mémoire pour l'utiliser hors ligne depuis le site

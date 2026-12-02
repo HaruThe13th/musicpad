@@ -551,3 +551,8 @@ els.importFile.addEventListener('change', () => {
 });
 els.filter.addEventListener('input', () => applyFilter(false));
 document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
+
+// Hors ligne sur le site web (GitHub Pages) : pas utile en ouvrant le fichier depuis le disque.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* pas grave */ });
+}
