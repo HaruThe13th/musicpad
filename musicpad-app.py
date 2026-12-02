@@ -13,7 +13,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gtk, Gdk, WebKit2  # noqa: E402
+from gi.repository import GLib, Gtk, Gdk, WebKit2  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "musicpad"
@@ -21,6 +21,7 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "musicp
 
 
 def main():
+    GLib.set_prgname("musicpad")  # pour que le menu reconnaisse la fenêtre
     # un dossier à nous pour que les morceaux rangés soient gardés d'une fois sur l'autre
     manager = WebKit2.WebsiteDataManager(
         base_data_directory=str(DATA), base_cache_directory=str(CACHE)

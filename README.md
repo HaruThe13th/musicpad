@@ -6,11 +6,11 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 ## Lancer
 
 - **En ligne** : https://haruthe13th.github.io/musicpad/ — après une première visite, le site marche aussi sans connexion.
-- **Sur l'ordinateur, comme une application** : `./lancer.sh` (ou `./lancer.sh --fullscreen`). MusicPad s'ouvre dans sa propre fenêtre, sans barre de navigateur.
-  - Il utilise WebKitGTK, le moteur web déjà présent sur Ubuntu : bien plus léger que Chrome ou Firefox. S'il manque : `sudo apt install gir1.2-webkit2-4.1`.
-  - Sinon il prend Chrome ou Chromium en mode « app », et en dernier recours le navigateur par défaut.
-  - Pour l'avoir dans le menu des applications : `cp musicpad.desktop ~/.local/share/applications/` (le chemin du dossier est écrit dedans : à modifier si MusicPad est ailleurs que dans `/home/h13/prog/musicpad`).
-  - F11 bascule la fenêtre en plein écran.
+- **Sur l'ordinateur, comme une application** : `./lancer.sh` (ou `./lancer.sh --fullscreen`). MusicPad s'ouvre dans sa propre fenêtre, sans barre de navigateur. F11 bascule en plein écran.
+  - **Lubuntu** : marche tel quel, avec Qt WebEngine (déjà installé sur Lubuntu).
+  - **Encore plus léger** (conseillé sur un vieux laptop) : `sudo apt install gir1.2-webkit2-4.1` ; `lancer.sh` utilisera alors WebKitGTK automatiquement.
+  - Sans l'un ni l'autre, il prend Chrome/Chromium en mode « app », sinon le navigateur par défaut.
+  - **Menu des applications** : lancer une fois `./ajouter-au-menu.sh`.
 - **Dans un navigateur** : double-cliquer sur `index.html`. Aucune installation, aucun serveur.
 
 ## Jouer
@@ -64,5 +64,5 @@ Si les icônes s'affichent comme des carrés, installer une police emoji : `sudo
 - `style.css` : l'apparence
 - `app.js` : la grille, le séquenceur, le clavier
 - `sounds.js` : la banque de sons
-- `lancer.sh`, `musicpad-app.py`, `musicpad.desktop`, `icone.svg` : ouvrir MusicPad comme une application
+- `lancer.sh`, `musicpad-app.py` (WebKitGTK), `musicpad-qt.py` (Qt WebEngine), `ajouter-au-menu.sh`, `icone.svg` : ouvrir MusicPad comme une application
 - `sw.js` : garde l'appli en mémoire pour l'utiliser hors ligne depuis le site
