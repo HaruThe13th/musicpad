@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>MusicPad</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="start" class="overlay">
+    <button id="startBtn" class="start-btn" aria-label="Commencer">
+      <span class="start-icon">▶</span>
+      <span>C'est parti !</span>
+    </button>
+    <p id="startMsg" class="hint">Allume les cases, puis appuie sur ▶</p>
+  </div>
+
+  <header class="bar">
+    <button id="play" class="btn play" aria-label="Jouer ou arrêter" title="Jouer / Arrêter (Espace)">▶</button>
+    <div id="kits" class="kits" role="radiogroup" aria-label="Sons"></div>
+    <div class="tempo" aria-label="Vitesse">
+      <button id="slower" class="btn small" aria-label="Plus lent" title="Plus lent">🐢</button>
+      <output id="bpm">120</output>
+      <button id="faster" class="btn small" aria-label="Plus rapide" title="Plus rapide">🐇</button>
+    </div>
+    <div class="spacer"></div>
+    <button id="songs" class="btn small songs-btn" aria-label="Mes morceaux" title="Mes morceaux (M)">📁</button>
+    <button id="surprise" class="btn small" aria-label="Surprise" title="Surprise !">🎲</button>
+    <button id="clear" class="btn small" aria-label="Tout effacer" title="Tout effacer (appuie deux fois)">🗑️</button>
+  </header>
+
+  <main>
+    <div id="grid" class="grid"></div>
+  </main>
+
+  <footer class="bar footer">
+    <div id="fx" class="fx"></div>
+    <label class="filter" title="Filtre magique">
+      <span class="filter-icon">🌊</span>
+      <input id="filter" type="range" min="0" max="100" value="100" aria-label="Filtre">
+    </label>
+  </footer>
+
+  <div id="songsPanel" class="overlay panel hidden" role="dialog" aria-label="Mes morceaux">
+    <div class="panel-box">
+      <div class="panel-top">
+        <div class="modes" role="radiogroup" aria-label="Ranger ou ouvrir">
+          <button id="modeSave" class="mode" role="radio" aria-checked="true"><span class="e">💾</span>Ranger</button>
+          <button id="modeOpen" class="mode" role="radio" aria-checked="false"><span class="e">📂</span>Ouvrir</button>
+        </div>
+        <button id="songsClose" class="btn small" aria-label="Fermer" title="Fermer (Échap)">✖️</button>
+      </div>
+      <div id="slots" class="slots"></div>
+      <div class="panel-bottom">
+        <span class="parents">Pour les parents :</span>
+        <button id="exportBtn" class="link">Enregistrer dans un fichier</button>
+        <button id="importBtn" class="link">Charger un fichier</button>
+        <input id="importFile" type="file" accept=".json,application/json" hidden>
+        <span id="ioMsg" class="io-msg"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="sounds.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
