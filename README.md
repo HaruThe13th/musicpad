@@ -30,15 +30,34 @@ Fonctionne entièrement **hors ligne**, dans le navigateur (Firefox ou Chromium)
 
 La boucle en cours est retenue d'une fois sur l'autre (stockage du navigateur).
 
-## Mes morceaux 📁
+## Mes morceaux 💾 📂
 
-Le bouton 📁 ouvre 8 cases, chacune avec un animal et un petit dessin de la boucle.
+32 cases réparties sur 4 pages de couleur (8 par page), chacune avec un animal et un petit dessin de la boucle.
 
-- **💾 Ranger** : touche une case pour y ranger la boucle en cours. Si la case est déjà pleine, un ❓ apparaît : touche une deuxième fois pour remplacer.
-- **📂 Ouvrir** : touche une case pleine pour retrouver le morceau (la grille, le son et la vitesse).
+- **💾 Enregistrer** : touche une case pour y ranger la boucle en cours. Si la case contient déjà un autre morceau, une fenêtre montre l'ancien et le nouveau et demande « Remplacer ? » (❌ Non / ✅ Oui).
+- **📂 Charger** : touche une case pleine pour retrouver le morceau (la grille, le son et la vitesse). Charger ne peut jamais effacer un morceau enregistré. Si la boucle en cours n'est enregistrée nulle part, MusicPad demande avant de la remplacer.
+- Les anciennes sauvegardes (8 cases) se retrouvent sur la page 1.
 
-Les morceaux sont gardés dans le navigateur. **Pour les parents** : « Enregistrer dans un fichier » télécharge `musicpad-morceaux.json` (sauvegarde, ou pour passer sur un autre ordinateur ou navigateur) ; « Charger un fichier » le remet en place.
+Les morceaux sont gardés dans le navigateur. **Pour les parents** : « Enregistrer dans un fichier » télécharge `musicpad-morceaux.json` (sauvegarde, ou pour passer sur un autre ordinateur ou navigateur) ; « Charger un fichier » le remet en place (avec une question si des morceaux vont être remplacés).
 Attention : effacer les données du navigateur efface aussi les morceaux qui n'ont pas été enregistrés dans un fichier.
+
+## ⚙️ Paramètres
+
+- **🪶 Version légère** (Auto / Oui / Non) : pour un petit ordinateur. Plus de lumières ni d'animations, sons fabriqués à 22 kHz (deux fois moins de calcul et de mémoire), moins de sons en même temps (14 au lieu de 40). « Auto » la choisit sur les machines à 2 cœurs ou moins. Le changement de son s'applique au démarrage suivant. On peut aussi la forcer en ajoutant `?leger=1` à l'adresse.
+- **⭐ Mode expert** : jouer plusieurs boucles en même temps (voir plus bas).
+- **🎆 Pads d'effets** : afficher ou cacher la barre du bas (plus de place pour la grille).
+- **🔊 Volume** général.
+
+Les réglages sont retenus d'une fois sur l'autre.
+
+## ⭐ Mode expert : plusieurs boucles en même temps
+
+Une fois activé dans ⚙️, quatre cases ⭐ apparaissent sous la barre du haut.
+
+- Touche **➕** puis choisis un morceau enregistré : il joue en même temps que la grille, avec son propre son (Robot, Disco, Espace) mais à la vitesse commune.
+- Touche une boucle pour l'**allumer ou l'éteindre**. Pendant la lecture, elle clignote et démarre (ou s'arrête) au début du tour suivant, pour rester en rythme, comme sur un Launchpad.
+- **✖** retire la boucle de sa case (le morceau reste enregistré).
+- La grille reste la boucle qu'on modifie ; les cases ⭐ sont des morceaux déjà enregistrés.
 
 ## Clavier
 
@@ -48,7 +67,8 @@ Attention : effacer les données du navigateur efface aussi les morceaux qui n'o
 | Flèches + Entrée | se déplacer dans la grille et allumer une case |
 | 1 à 8 (ou & é " ' ( - è _) | effets |
 | A / Z / E | kit Robot / Disco / Espace |
-| M | mes morceaux (Échap pour fermer) |
+| S | enregistrer ma boucle |
+| O (ou M) | charger une boucle (Échap pour fermer) |
 | F | plein écran |
 | + / − (pavé numérique) | vitesse |
 

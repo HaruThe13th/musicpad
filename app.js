@@ -51,38 +51,82 @@ function restore() {
   } catch (e) { /* pas grave */ }
 }
 
+// ---------- paramètres ----------
+// Réglés par les parents dans ⚙️, gardés d'une fois sur l'autre.
+const SETTINGS_KEY = 'musicpad.settings.v1';
+const settings = { light: 'auto', expert: false, volume: 80, fx: true };
+function loadSettings() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+    if (['auto', 'on', 'off'].includes(d.light)) settings.light = d.light;
+    settings.expert = !!d.expert;
+    if (d.volume >= 0 && d.volume <= 100) settings.volume = d.volume;
+    if (d.fx === false) settings.fx = false;
+  } catch (e) { /* pas grave */ }
+  // ?leger=1 dans l'adresse force la version légère (utile pour un lanceur)
+  const q = new URLSearchParams(location.search).get('leger');
+  if (q === '1') settings.light = 'on';
+}
+function storeSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* pas grave */ }
+}
+// « Auto » : version légère sur les petites machines (2 cœurs ou moins, ou peu de mémoire)
+function weakMachine() {
+  return (navigator.hardwareConcurrency || 4) <= 2 || (navigator.deviceMemory || 8) <= 2;
+}
+function isLight() { return settings.light === 'on' || (settings.light === 'auto' && weakMachine()); }
+// nombre de sons qui peuvent sonner en même temps : au-delà, le plus ancien s'arrête
+function maxVoices() { return isLight() ? 14 : 40; }
+
 // ---------- audio ----------
-let ctx = null, bank = null, master = null, lowpass = null;
+let ctx = null, bank = null, master = null, lowpass = null, audioLight = false;
 
 async function startAudio() {
   if (ctx) return;
-  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  audioLight = isLight();
+  // version légère : moins d'échantillons à calculer et un tampon plus grand (moins de craquements)
+  const opts = audioLight ? { sampleRate: 22050, latencyHint: 'playback' } : { latencyHint: 'interactive' };
+  try { ctx = new AC(opts); } catch (e) { ctx = new AC(); }
   master = ctx.createGain();
-  master.gain.value = 0.8;
+  applyVolume();
   lowpass = ctx.createBiquadFilter();
   lowpass.type = 'lowpass';
   const comp = ctx.createDynamicsCompressor();
   master.connect(lowpass).connect(comp).connect(ctx.destination);
   applyFilter(true);
-  bank = await Bank.load();
+  bank = await Bank.load(audioLight ? 22050 : 44100);
+}
+function applyVolume() {
+  if (master) master.gain.value = (settings.volume / 100) * 0.9;
 }
 
+const voices = [];
 function playBuffer(buf, when = 0, vol = 1) {
   if (!ctx || !buf) return;
+  const now = ctx.currentTime;
+  const t = Math.max(when, now);
+  for (let i = voices.length - 1; i >= 0; i--) if (voices[i].end < now) voices.splice(i, 1);
+  while (voices.length >= maxVoices()) {
+    const v = voices.shift();
+    v.g.gain.setTargetAtTime(0, t, 0.008);
+    try { v.src.stop(t + 0.05); } catch (e) { /* déjà arrêté */ }
+  }
   const src = ctx.createBufferSource();
   src.buffer = buf;
   const g = ctx.createGain();
   g.gain.value = vol;
   src.connect(g).connect(master);
-  src.start(when);
+  src.start(t);
+  voices.push({ src, g, end: t + buf.duration });
 }
 
-function rowBuffer(r) {
+function rowBuffer(r, kit = state.kit) {
   const row = ROWS[r];
   if (!bank) return null;
   if (row.kind === 'drum') return bank.drums[row.key];
-  if (row.kind === 'bass') return bank.kits[state.kit].bass;
-  return bank.kits[state.kit].notes[row.key];
+  if (row.kind === 'bass') return bank.kits[kit].bass;
+  return bank.kits[kit].notes[row.key];
 }
 
 function previewRow(r) {
@@ -114,8 +158,19 @@ function stepDur() { return 60 / state.bpm / 4; }
 
 function tick() {
   while (nextTime < ctx.currentTime + 0.12) {
+    if (step === 0) startPendingLayers();
     for (let r = 0; r < ROWS.length; r++) {
       if (state.grid[r][step]) playBuffer(rowBuffer(r), nextTime, ROWS[r].gain);
+    }
+    // mode expert : les autres boucles jouent en même temps, au même tempo
+    if (settings.expert) {
+      for (const L of layers) {
+        const song = L.on && songs[L.slot];
+        if (!song) continue;
+        for (let r = 0; r < ROWS.length; r++) {
+          if (song.grid[r][step]) playBuffer(rowBuffer(r, song.kit), nextTime, ROWS[r].gain * 0.8);
+        }
+      }
     }
     visQueue.push({ step, time: nextTime });
     nextTime += stepDur();
@@ -128,6 +183,8 @@ function start() {
   ctx.resume();
   playing = true;
   step = 0;
+  layers.forEach((L) => (L.on = L.want));
+  renderLayers();
   nextTime = ctx.currentTime + 0.06;
   tick();
   timer = setInterval(tick, 25);
@@ -165,8 +222,13 @@ const els = {
   start: $('start'), startBtn: $('startBtn'), startMsg: $('startMsg'),
   play: $('play'), kits: $('kits'), bpm: $('bpm'), slower: $('slower'), faster: $('faster'),
   surprise: $('surprise'), clear: $('clear'), grid: $('grid'), fx: $('fx'), filter: $('filter'),
-  songs: $('songs'), songsPanel: $('songsPanel'), songsClose: $('songsClose'), slots: $('slots'),
-  modeSave: $('modeSave'), modeOpen: $('modeOpen'),
+  saveBtn: $('saveBtn'), loadBtn: $('loadBtn'), footer: $('footer'),
+  songsPanel: $('songsPanel'), songsTitle: $('songsTitle'), songsClose: $('songsClose'), slots: $('slots'), pages: $('pages'),
+  confirm: $('confirm'), confirmText: $('confirmText'), confirmThumbs: $('confirmThumbs'),
+  confirmFrom: $('confirmFrom'), confirmTo: $('confirmTo'), confirmYes: $('confirmYes'), confirmNo: $('confirmNo'),
+  layers: $('layers'),
+  settingsBtn: $('settingsBtn'), settingsPanel: $('settingsPanel'), settingsClose: $('settingsClose'),
+  volume: $('volume'), lightInfo: $('lightInfo'), lightRestart: $('lightRestart'), songCount: $('songCount'),
   fullscreen: $('fullscreen'), quit: $('quit'),
   exportBtn: $('exportBtn'), importBtn: $('importBtn'), importFile: $('importFile'), ioMsg: $('ioMsg'),
 };
@@ -323,14 +385,28 @@ function resetClear() {
 }
 
 // ---------- mes morceaux ----------
-// 8 cases, chacune repérée par un animal et un petit dessin de la boucle.
+// 32 cases en 4 pages de 8, chacune repérée par un animal et un petit dessin de la boucle.
+// 💾 Enregistrer et 📂 Charger sont deux boutons séparés : on ne peut plus écraser une boucle en voulant l'ouvrir.
 // Gardées dans le navigateur (hors ligne) ; les parents peuvent aussi les enregistrer dans un fichier.
+// Format d'un morceau (simple, pour pouvoir le partager plus tard avec le MusicPad ESP32) :
+//   { kit: 'robot', bpm: 120, grid: [9 lignes de 16 cases true/false] }
 const SONGS_KEY = 'musicpad.songs.v1';
-const SLOT_ANIMALS = ['🐱', '🐶', '🦊', '🐸', '🐼', '🦁', '🐙', '🦄'];
+const SLOT_ANIMALS = [
+  '🐱', '🐶', '🦊', '🐸', '🐼', '🦁', '🐙', '🦄',
+  '🐰', '🐻', '🐨', '🐯', '🐮', '🐷', '🐵', '🐔',
+  '🐧', '🐢', '🐝', '🦋', '🐞', '🐬', '🐳', '🦀',
+  '🦖', '🐲', '🦒', '🐘', '🦔', '🦉', '🦜', '🐌',
+];
+const PER_PAGE = 8;
+const PAGE_COLORS = ['#ff3b6b', '#ffd23f', '#4ade80', '#38bdf8'];
+const PAGES = SLOT_ANIMALS.length / PER_PAGE;
 let songs = Array(SLOT_ANIMALS.length).fill(null);
-let songMode = 'save';
+let songMode = 'save'; // 'save' | 'open' | 'layer'
+let songPage = 0;
+let layerTarget = -1;
 let currentSlot = -1;
 const slotEls = [];
+const pageEls = [];
 
 function cleanSong(d) {
   if (!d || !Array.isArray(d.grid) || d.grid.length !== ROWS.length) return null;
@@ -343,12 +419,17 @@ function cleanSong(d) {
 function loadSongs() {
   try {
     const d = JSON.parse(localStorage.getItem(SONGS_KEY));
+    // les anciennes sauvegardes (8 cases) restent à leur place sur la première page
     if (Array.isArray(d)) songs = SLOT_ANIMALS.map((_, i) => cleanSong(d[i]));
   } catch (e) { /* pas grave */ }
 }
 function storeSongs() {
   try { localStorage.setItem(SONGS_KEY, JSON.stringify(songs)); return true; } catch (e) { return false; }
 }
+const sameGrid = (a, b) => a.grid.every((row, r) => row.every((v, c) => v === b.grid[r][c]));
+const gridEmpty = (g) => g.every((row) => row.every((v) => !v));
+// la boucle en cours n'est rangée nulle part (et n'est pas vide) : la charger la ferait perdre
+function unsaved() { return !gridEmpty(state.grid) && !songs.some((x) => x && sameGrid(x, state)); }
 
 function drawThumb(canvas, song) {
   const w = (canvas.width = 160), h = (canvas.height = 90);
@@ -365,61 +446,94 @@ function drawThumb(canvas, song) {
 }
 
 function buildSlots() {
-  SLOT_ANIMALS.forEach((animal, i) => {
+  for (let p = 0; p < PAGES; p++) {
+    const b = document.createElement('button');
+    b.className = 'page';
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-label', 'Page ' + (p + 1));
+    b.style.setProperty('--c', PAGE_COLORS[p]);
+    b.innerHTML = `<span class="n">${p + 1}</span><span class="dots"></span>`;
+    b.addEventListener('click', () => { songPage = p; renderSlots(); });
+    els.pages.appendChild(b);
+    pageEls.push(b);
+  }
+  for (let i = 0; i < PER_PAGE; i++) {
     const b = document.createElement('button');
     b.className = 'slot';
-    b.setAttribute('aria-label', 'Morceau ' + (i + 1));
-    b.innerHTML = `<span class="e">${animal}</span><canvas></canvas><span class="badge"></span>`;
-    b.addEventListener('click', () => tapSlot(i));
+    b.innerHTML = '<span class="e"></span><canvas></canvas><span class="badge"></span>';
+    b.addEventListener('click', () => tapSlot(songPage * PER_PAGE + i));
     els.slots.appendChild(b);
     slotEls.push(b);
-  });
+  }
 }
 function renderSlots() {
-  slotEls.forEach((b, i) => {
+  els.songsPanel.dataset.mode = songMode;
+  els.songsTitle.textContent = {
+    save: '💾 Enregistrer ma boucle',
+    open: '📂 Charger une boucle',
+    layer: '⭐ Ajouter une boucle',
+  }[songMode];
+  els.songsPanel.style.setProperty('--page', PAGE_COLORS[songPage]);
+  pageEls.forEach((b, p) => {
+    b.setAttribute('aria-selected', String(p === songPage));
+    const n = songs.slice(p * PER_PAGE, (p + 1) * PER_PAGE).filter(Boolean).length;
+    b.querySelector('.dots').textContent = n ? `${n}/${PER_PAGE}` : '';
+  });
+  slotEls.forEach((b, k) => {
+    const i = songPage * PER_PAGE + k;
+    b.setAttribute('aria-label', 'Morceau ' + (i + 1));
+    b.querySelector('.e').textContent = SLOT_ANIMALS[i];
     b.classList.toggle('empty', !songs[i]);
     b.classList.toggle('current', i === currentSlot);
-    b.classList.remove('ask', 'done');
+    b.classList.remove('done', 'nope');
     drawThumb(b.querySelector('canvas'), songs[i]);
   });
-  els.modeSave.setAttribute('aria-checked', String(songMode === 'save'));
-  els.modeOpen.setAttribute('aria-checked', String(songMode === 'open'));
 }
-function setSongMode(m) { songMode = m; renderSlots(); }
 
-function flashSlot(i, cls, badge, then) {
-  const b = slotEls[i];
+function slotEl(i) {
+  return Math.floor(i / PER_PAGE) === songPage ? slotEls[i % PER_PAGE] : null;
+}
+function flashSlot(i, badge, then) {
+  const b = slotEl(i);
+  if (!b) { if (then) then(); return; }
   b.querySelector('.badge').textContent = badge;
-  b.classList.add(cls);
-  setTimeout(() => { b.classList.remove(cls); if (then) then(); }, 650);
+  b.classList.add('done');
+  setTimeout(() => { b.classList.remove('done'); if (then) then(); }, 650);
 }
 function nope(i) {
-  const b = slotEls[i];
+  const b = slotEl(i);
+  if (!b) return;
   b.classList.remove('nope');
   void b.offsetWidth;
   b.classList.add('nope');
 }
 
-function tapSlot(i) {
-  const b = slotEls[i];
+async function tapSlot(i) {
   if (songMode === 'save') {
-    // une case déjà pleine : il faut toucher deux fois pour la remplacer
-    if (songs[i] && !b.classList.contains('ask')) {
-      slotEls.forEach((x) => x.classList.remove('ask'));
-      b.querySelector('.badge').textContent = '❓';
-      b.classList.add('ask');
-      return;
+    // une case déjà pleine : on demande avant de la remplacer
+    if (songs[i] && !sameGrid(songs[i], state)) {
+      const ok = await askConfirm({
+        text: `Remplacer ${SLOT_ANIMALS[i]} par ta boucle ?`,
+        from: songs[i], to: state, yes: '✅ Oui, remplacer', no: '❌ Non',
+      });
+      if (!ok) return;
     }
-    b.classList.remove('ask');
     songs[i] = cleanSong(state);
     if (!storeSongs()) { nope(i); return; }
     currentSlot = i;
-    drawThumb(b.querySelector('canvas'), songs[i]);
-    b.classList.remove('empty');
+    renderSlots();
+    renderLayers();
     if (ctx && bank) playBuffer(bank.fx.boing, 0, 0.5);
-    flashSlot(i, 'done', '✅', closeSongs);
-  } else {
+    flashSlot(i, '✅', closeSongs);
+  } else if (songMode === 'open') {
     if (!songs[i]) { nope(i); return; }
+    if (unsaved()) {
+      const ok = await askConfirm({
+        text: `Ta boucle n'est pas enregistrée. Ouvrir ${SLOT_ANIMALS[i]} quand même ?`,
+        from: state, to: songs[i], yes: '📂 Oui, ouvrir', no: '❌ Non',
+      });
+      if (!ok) return;
+    }
     const s = cleanSong(songs[i]);
     state.kit = s.kit;
     state.grid = s.grid;
@@ -428,17 +542,49 @@ function tapSlot(i) {
     renderGrid();
     save();
     currentSlot = i;
-    flashSlot(i, 'done', '🎵', closeSongs);
+    renderSlots();
+    flashSlot(i, '🎵', closeSongs);
+  } else {
+    if (!songs[i]) { nope(i); return; }
+    setLayer(layerTarget, i);
+    flashSlot(i, '⭐', closeSongs);
   }
 }
 
-function openSongs() {
-  setSongMode('save');
+function openSongs(mode, layer = -1) {
+  songMode = mode;
+  layerTarget = layer;
+  if (currentSlot >= 0) songPage = Math.floor(currentSlot / PER_PAGE);
+  else if (mode === 'save') {
+    const free = songs.findIndex((x) => !x);
+    songPage = free >= 0 ? Math.floor(free / PER_PAGE) : 0;
+  }
   els.ioMsg.textContent = '';
+  renderSlots();
   els.songsPanel.classList.remove('hidden');
 }
-function closeSongs() { els.songsPanel.classList.add('hidden'); renderSlots(); }
+function closeSongs() { els.songsPanel.classList.add('hidden'); }
 function songsOpen() { return !els.songsPanel.classList.contains('hidden'); }
+
+// ---------- fenêtre « Es-tu sûr ? » ----------
+let confirmResolve = null;
+function askConfirm({ text, from, to, yes, no }) {
+  els.confirmText.textContent = text;
+  els.confirmThumbs.hidden = !from && !to;
+  drawThumb(els.confirmFrom, from);
+  drawThumb(els.confirmTo, to);
+  els.confirmYes.textContent = yes;
+  els.confirmNo.textContent = no;
+  els.confirm.classList.remove('hidden');
+  return new Promise((res) => { confirmResolve = res; });
+}
+function answerConfirm(ok) {
+  els.confirm.classList.add('hidden');
+  const r = confirmResolve;
+  confirmResolve = null;
+  if (r) r(ok);
+}
+function confirmOpen() { return !els.confirm.classList.contains('hidden'); }
 
 function exportSongs() {
   const data = JSON.stringify({ app: 'musicpad', version: 1, songs }, null, 1);
@@ -452,24 +598,135 @@ function exportSongs() {
 }
 function importSongs(file) {
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     try {
       const d = JSON.parse(reader.result);
       const list = Array.isArray(d) ? d : d.songs;
       if (!Array.isArray(list)) throw new Error('format');
-      let n = 0;
-      list.slice(0, SLOT_ANIMALS.length).forEach((x, i) => {
-        const s = cleanSong(x);
-        if (s) { songs[i] = s; n++; }
-      });
+      const incoming = list.slice(0, SLOT_ANIMALS.length).map(cleanSong);
+      const n = incoming.filter(Boolean).length;
+      const hit = incoming.filter((s, i) => s && songs[i] && !sameGrid(s, songs[i])).length;
+      if (hit && !(await askConfirm({
+        text: `Le fichier va remplacer ${hit} morceau${hit > 1 ? 'x' : ''} déjà enregistré${hit > 1 ? 's' : ''}. Continuer ?`,
+        from: null, to: null, yes: '✅ Oui, remplacer', no: '❌ Non',
+      }))) { els.ioMsg.textContent = 'Rien n\'a été changé.'; return; }
+      incoming.forEach((s, i) => { if (s) songs[i] = s; });
       storeSongs();
       renderSlots();
+      renderLayers();
       els.ioMsg.textContent = `${n} morceau${n > 1 ? 'x' : ''} chargé${n > 1 ? 's' : ''}.`;
     } catch (e) {
       els.ioMsg.textContent = 'Ce fichier ne contient pas de morceaux MusicPad.';
     }
   };
   reader.readAsText(file);
+}
+
+// ---------- mode expert : plusieurs boucles en même temps ----------
+// 4 cases « boucles en plus » sous la barre du haut. Chacune reprend un morceau enregistré
+// et le joue par-dessus la grille, avec son propre son (Robot, Disco…) mais au tempo commun.
+// Comme sur un Launchpad, une boucle allumée pendant la lecture démarre au début du tour suivant.
+const LAYERS_KEY = 'musicpad.layers.v1';
+const layers = Array.from({ length: 4 }, () => ({ slot: -1, on: false, want: false }));
+const layerEls = [];
+
+function loadLayers() {
+  try {
+    const d = JSON.parse(localStorage.getItem(LAYERS_KEY));
+    if (Array.isArray(d)) d.slice(0, layers.length).forEach((x, i) => {
+      if (x && x.slot >= 0 && x.slot < SLOT_ANIMALS.length) {
+        layers[i].slot = x.slot;
+        layers[i].on = layers[i].want = !!x.on;
+      }
+    });
+  } catch (e) { /* pas grave */ }
+}
+function storeLayers() {
+  try {
+    localStorage.setItem(LAYERS_KEY, JSON.stringify(layers.map((L) => ({ slot: L.slot, on: L.want }))));
+  } catch (e) { /* pas grave */ }
+}
+function buildLayers() {
+  layers.forEach((L, i) => {
+    const b = document.createElement('div');
+    b.className = 'layer';
+    b.innerHTML = '<button class="layer-main"><span class="e"></span><canvas></canvas></button>' +
+      '<button class="layer-x" aria-label="Retirer cette boucle">✖</button>';
+    b.querySelector('.layer-main').addEventListener('click', () => tapLayer(i));
+    b.querySelector('.layer-x').addEventListener('click', () => setLayer(i, -1));
+    els.layers.appendChild(b);
+    layerEls.push(b);
+  });
+  renderLayers();
+}
+function renderLayers() {
+  layers.forEach((L, i) => {
+    const b = layerEls[i];
+    if (!b) return;
+    const song = songs[L.slot];
+    if (L.slot >= 0 && !song) L.slot = -1; // le morceau a disparu
+    b.classList.toggle('empty', L.slot < 0);
+    b.classList.toggle('on', L.slot >= 0 && L.on && L.want);
+    b.classList.toggle('pending', L.slot >= 0 && L.on !== L.want);
+    b.querySelector('.e').textContent = L.slot >= 0 ? SLOT_ANIMALS[L.slot] : '➕';
+    b.querySelector('.layer-main').setAttribute('aria-label',
+      L.slot < 0 ? 'Ajouter une boucle' : (L.want ? 'Arrêter ' : 'Jouer ') + SLOT_ANIMALS[L.slot]);
+    drawThumb(b.querySelector('canvas'), song);
+  });
+}
+function tapLayer(i) {
+  const L = layers[i];
+  if (L.slot < 0) { openSongs('layer', i); return; }
+  L.want = !L.want;
+  if (!playing) L.on = L.want;
+  storeLayers();
+  renderLayers();
+}
+function setLayer(i, slot) {
+  const L = layers[i];
+  L.slot = slot;
+  L.want = slot >= 0;
+  if (!playing || slot < 0) L.on = L.want;
+  storeLayers();
+  renderLayers();
+}
+function startPendingLayers() {
+  let changed = false;
+  for (const L of layers) if (L.on !== L.want) { L.on = L.want; changed = true; }
+  if (changed) renderLayers();
+}
+
+// ---------- ⚙️ paramètres ----------
+function openSettings() {
+  renderSettings();
+  els.settingsPanel.classList.remove('hidden');
+}
+function closeSettings() { els.settingsPanel.classList.add('hidden'); }
+function settingsOpen() { return !els.settingsPanel.classList.contains('hidden'); }
+function renderSettings() {
+  els.settingsPanel.querySelectorAll('[data-set]').forEach((b) => {
+    b.setAttribute('aria-checked', String(String(settings[b.dataset.set]) === b.dataset.val));
+  });
+  els.volume.value = settings.volume;
+  els.lightInfo.textContent = settings.light === 'auto'
+    ? (weakMachine() ? 'Auto : version légère sur cet ordinateur.' : 'Auto : version complète sur cet ordinateur.')
+    : '';
+  els.lightRestart.hidden = !ctx || audioLight === isLight();
+  const n = songs.filter(Boolean).length;
+  els.songCount.textContent = `${n} morceau${n > 1 ? 'x' : ''} enregistré${n > 1 ? 's' : ''} sur ${SLOT_ANIMALS.length}.`;
+}
+function setSetting(key, val) {
+  if (key === 'expert' || key === 'fx') val = val === 'true';
+  settings[key] = val;
+  storeSettings();
+  applySettings();
+  renderSettings();
+}
+function applySettings() {
+  document.body.classList.toggle('light', isLight());
+  document.body.classList.toggle('expert', settings.expert);
+  els.footer.hidden = !settings.fx;
+  applyVolume();
 }
 
 // ---------- plein écran ----------
@@ -515,8 +772,12 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); begin(); }
     return;
   }
-  if (songsOpen()) {
-    if (e.key === 'Escape') closeSongs();
+  if (confirmOpen()) {
+    if (e.key === 'Escape') answerConfirm(false);
+    return;
+  }
+  if (songsOpen() || settingsOpen()) {
+    if (e.key === 'Escape') { closeSongs(); closeSettings(); }
     return;
   }
   if (e.repeat && !e.key.startsWith('Arrow')) return;
@@ -534,7 +795,8 @@ window.addEventListener('keydown', (e) => {
     case 'q': case 'a': setKit('robot'); break;
     case 'w': case 'z': setKit('disco'); break;
     case 'e': setKit('espace'); break;
-    case 'm': openSongs(); break;
+    case 's': openSongs('save'); break;
+    case 'o': case 'm': openSongs('open'); break;
     case 'f': toggleFullscreen(); break;
     case '+': case '=': setBpm(state.bpm + BPM_STEP); break;
     case '-': setBpm(state.bpm - BPM_STEP); break;
@@ -556,11 +818,14 @@ async function begin() {
   }
 }
 
+loadSettings();
 restore();
 loadSongs();
+loadLayers();
+applySettings();
 buildGrid();
 buildSlots();
-renderSlots();
+buildLayers();
 buildKits();
 buildFx();
 moveCursor(0, 0);
@@ -571,7 +836,20 @@ els.slower.addEventListener('click', () => setBpm(state.bpm - BPM_STEP));
 els.faster.addEventListener('click', () => setBpm(state.bpm + BPM_STEP));
 els.surprise.addEventListener('click', surprise);
 els.clear.addEventListener('click', askClear);
-els.songs.addEventListener('click', openSongs);
+els.saveBtn.addEventListener('click', () => openSongs('save'));
+els.loadBtn.addEventListener('click', () => openSongs('open'));
+els.confirmYes.addEventListener('click', () => answerConfirm(true));
+els.confirmNo.addEventListener('click', () => answerConfirm(false));
+els.settingsBtn.addEventListener('click', openSettings);
+els.settingsClose.addEventListener('click', closeSettings);
+els.settingsPanel.addEventListener('click', (e) => {
+  if (e.target === els.settingsPanel) { closeSettings(); return; }
+  const b = e.target.closest('[data-set]');
+  if (b) setSetting(b.dataset.set, b.dataset.val);
+});
+els.volume.addEventListener('input', () => { settings.volume = +els.volume.value; applyVolume(); });
+els.volume.addEventListener('change', storeSettings);
+els.lightRestart.addEventListener('click', () => location.reload());
 // dans un navigateur normal on ne peut pas fermer l'onglet : le bouton n'apparaît que dans la fenêtre-app
 if (APP_MODE) {
   els.quit.hidden = false;
@@ -581,8 +859,6 @@ if (document.fullscreenEnabled || document.webkitFullscreenEnabled) els.fullscre
 else els.fullscreen.hidden = true;
 els.songsClose.addEventListener('click', closeSongs);
 els.songsPanel.addEventListener('click', (e) => { if (e.target === els.songsPanel) closeSongs(); });
-els.modeSave.addEventListener('click', () => setSongMode('save'));
-els.modeOpen.addEventListener('click', () => setSongMode('open'));
 els.exportBtn.addEventListener('click', exportSongs);
 els.importBtn.addEventListener('click', () => els.importFile.click());
 els.importFile.addEventListener('change', () => {
