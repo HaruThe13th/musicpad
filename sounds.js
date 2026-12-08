@@ -9,7 +9,8 @@
  * Dans cette gamme, n'importe quelle combinaison de notes sonne juste ensemble.
  */
 const Bank = (() => {
-  const SR = 44100;
+  // fréquence d'échantillonnage des sons fabriqués (22050 en version légère : deux fois moins de calcul et de mémoire)
+  let SR = 44100;
   const FREQ = { A2: 110, A3: 220, C4: 261.63, D4: 293.66, E4: 329.63, G4: 392.0, A4: 440 };
 
   // ---------- outils ----------
@@ -317,7 +318,8 @@ const Bank = (() => {
   const NOTES = ['A4', 'G4', 'E4', 'D4', 'C4'];
 
   // Fabrique toute la banque. Renvoie { kits, drums, fx }.
-  async function load() {
+  async function load(sampleRate = 44100) {
+    SR = sampleRate;
     const bank = { kits: {}, drums: {}, fx: {} };
     const jobs = [];
     for (const [name, kit] of Object.entries(KITS)) {
