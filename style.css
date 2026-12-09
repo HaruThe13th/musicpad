@@ -225,8 +225,8 @@ body.light *, body.light *::before, body.light *::after {
   animation: none !important; transition: none !important; box-shadow: none !important;
 }
 body.light .overlay { background: var(--bg); }
-body.light .cell.ph { background: var(--dim); }
-body.light .cell.on.ph { transform: none; filter: none; }
+body.light .cell.ph:not(.on) { background: var(--dim); }
+body.light .cell.on.ph { transform: none; filter: none; background: var(--c); }
 body.light .layer.pending .layer-main { border-style: dotted; }
 
 /* petits écrans */
