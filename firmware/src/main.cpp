@@ -473,12 +473,31 @@ static void drawPad(int i, bool hit) {
   blitC(*FX_TEXT[i], x + PAD_W / 2, y + h - 12, fill, hit ? 0x111111 : TEXT);
 }
 static int filterX() { return FIL_X0 + (int)(filterV * (FIL_X1 - FIL_X0)); }
+// Curseur dessiné d'un bloc hors écran puis envoyé : rien n'est effacé à l'écran, donc pas de
+// clignotement quand on le fait glisser. Zone [ax, ax+aw) × [ay, ay+ah) ; piste de x0 à x1.
+static void drawSlider(int ax, int ay, int aw, int ah, int x0, int x1, int cy, int th, int kr, int kx,
+                       uint32_t bg, uint32_t track, uint32_t fill) {
+  if (aw * ah > 640 * 80) return;
+  uint16_t cb = hex(bg), ct = hex(track), cf = hex(fill);
+  float r = th / 2.0f;
+  for (int yy = 0; yy < ah; yy++) {
+    float dy = ay + yy + 0.5f - cy;
+    for (int xx = 0; xx < aw; xx++) {
+      float px = ax + xx + 0.5f;
+      uint16_t c = cb;
+      // piste à bouts ronds
+      float cx = px < x0 + r ? x0 + r : px > x1 - r ? x1 - r : px;
+      if ((px - cx) * (px - cx) + dy * dy <= r * r) c = px <= kx ? cf : ct;
+      float kd = px - kx;
+      if (kd * kd + dy * dy <= kr * kr) c = cf;   // bouton
+      blitBuf[yy * aw + xx] = c;
+    }
+  }
+  gfx->draw16bitRGBBitmap(ax, ay, blitBuf, aw, ah);
+}
 static void drawFilter() {
-  int cy = FOOT_Y + FOOT_H / 2;
-  gfx->fillRect(FIL_X0 - 22, FOOT_Y + 4, FIL_X1 - FIL_X0 + 44, FOOT_H - 8, hex(PANEL));
-  gfx->fillRoundRect(FIL_X0, cy - 4, FIL_X1 - FIL_X0, 8, 4, hex(LINE));
-  gfx->fillRoundRect(FIL_X0, cy - 4, filterX() - FIL_X0, 8, 4, hex(0x38bdf8));
-  gfx->fillCircle(filterX(), cy, 18, hex(0x38bdf8));
+  drawSlider(FIL_X0 - 22, FOOT_Y + 4, FIL_X1 - FIL_X0 + 44, FOOT_H - 8, FIL_X0, FIL_X1,
+             FOOT_Y + FOOT_H / 2, 8, 18, filterX(), PANEL, LINE, 0x38bdf8);
 }
 static void drawFooter() {
   if (!fxShown) return;
@@ -686,12 +705,9 @@ static void tapSlot(int i) {
 #define VOL_X0 (BOX_X + BOX_W - 16 - 240)
 #define VOL_X1 (BOX_X + BOX_W - 16 - 16)
 static void drawVolume() {
-  int cy = ST_ROW2 + 26;
-  gfx->fillRect(VOL_X0 - 22, ST_ROW2, VOL_X1 - VOL_X0 + 44, 52, hex(PANEL));
   int x = VOL_X0 + (int)(volume / 100 * (VOL_X1 - VOL_X0));
-  gfx->fillRoundRect(VOL_X0, cy - 4, VOL_X1 - VOL_X0, 8, 4, hex(LINE));
-  gfx->fillRoundRect(VOL_X0, cy - 4, x - VOL_X0, 8, 4, hex(PURPLE));
-  gfx->fillCircle(x, cy, 18, hex(PURPLE));
+  drawSlider(VOL_X0 - 22, ST_ROW2, VOL_X1 - VOL_X0 + 44, 52, VOL_X0, VOL_X1, ST_ROW2 + 26, 8, 18, x,
+             PANEL, LINE, PURPLE);
 }
 // Deux boutons « choix » ; le second est le choix « oui / afficher ».
 static void drawChoice(int y, bool second, const Img &t0, const Img &t1) {
@@ -931,11 +947,8 @@ static void drawMixFx(int i, bool hit) {
 }
 static int mixFilterX() { return MW_X0 + (int)(filterV * (MW_X1 - MW_X0)); }
 static void drawMixFilter() {
-  int cy = MW_Y + 30;
-  gfx->fillRect(MW_X0 - 26, MW_Y, MW_X1 - MW_X0 + 52, 62, hex(BG));
-  gfx->fillRoundRect(MW_X0, cy - 6, MW_X1 - MW_X0, 12, 6, hex(LINE));
-  gfx->fillRoundRect(MW_X0, cy - 6, mixFilterX() - MW_X0, 12, 6, hex(0x38bdf8));
-  gfx->fillCircle(mixFilterX(), cy, 24, hex(0x38bdf8));
+  drawSlider(MW_X0 - 26, MW_Y, MW_X1 - MW_X0 + 52, 62, MW_X0, MW_X1, MW_Y + 30, 12, 24, mixFilterX(),
+             BG, LINE, 0x38bdf8);
 }
 static void drawMixer() {
   gfx->fillScreen(hex(BG));
