@@ -13,6 +13,7 @@
 #include <Preferences.h>
 #include "synth.h"
 #include "assets.h"
+#include <esp_lcd_panel_rgb.h>
 
 // ---------- Broches (dépôt Freenove, Sketch_10.1 / 09.1 / 16.1) ----------
 #define TFT_BL 2
@@ -473,11 +474,49 @@ static void drawPad(int i, bool hit) {
   blitC(*FX_TEXT[i], x + PAD_W / 2, y + h - 12, fill, hit ? 0x111111 : TEXT);
 }
 static int filterX() { return FIL_X0 + (int)(filterV * (FIL_X1 - FIL_X0)); }
+// ---------- Synchronisation avec le balayage de l'écran ----------
+// L'écran relit l'image en mémoire environ 30 fois par seconde, de haut en bas. Écrire un objet
+// qui bouge pendant que ce balayage passe dessus en montre une moitié ancienne et une moitié
+// nouvelle : il semble clignoter. On attend donc la fin d'une image avant d'écrire : le balayage
+// repart du haut, et une zone dessinée vite est en place avant qu'il l'atteigne.
+// Le numéro d'écran de la bibliothèque est privé : on le lit par instanciation explicite (légal en C++).
+template <typename Tag, typename Tag::type M> struct PrivateAccess {
+  friend typename Tag::type get(Tag) { return M; }
+};
+struct PanelHandleTag {
+  typedef esp_lcd_panel_handle_t Arduino_ESP32RGBPanel::*type;
+  friend type get(PanelHandleTag);
+};
+template struct PrivateAccess<PanelHandleTag, &Arduino_ESP32RGBPanel::_panel_handle>;
+static SemaphoreHandle_t frameSem;
+static bool IRAM_ATTR onFrameDone(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t *, void *) {
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(frameSem, &woken);
+  return woken == pdTRUE;
+}
+static void frameSyncBegin() {
+  frameSem = xSemaphoreCreateBinary();
+  esp_lcd_rgb_panel_event_callbacks_t cb = {};
+  cb.on_frame_buf_complete = onFrameDone;
+  esp_lcd_rgb_panel_register_event_callbacks(panel->*get(PanelHandleTag()), &cb, nullptr);
+}
+bool sliderForce = false;   // redessin complet d'un écran : le curseur doit être redessiné même immobile
+static void waitFrame() {
+  if (!frameSem) return;
+  xSemaphoreTake(frameSem, 0);                    // une fin d'image passée ne compte pas
+  xSemaphoreTake(frameSem, pdMS_TO_TICKS(60));
+}
+
 // Curseur dessiné d'un bloc hors écran puis envoyé : rien n'est effacé à l'écran, donc pas de
 // clignotement quand on le fait glisser. Zone [ax, ax+aw) × [ay, ay+ah) ; piste de x0 à x1.
 static void drawSlider(int ax, int ay, int aw, int ah, int x0, int x1, int cy, int th, int kr, int kx,
                        uint32_t bg, uint32_t track, uint32_t fill) {
   if (aw * ah > 640 * 80) return;
+  static int lastAx[4] = {-1, -1, -1, -1}, lastKx[4];   // rien n'a bougé : rien à redessiner
+  int slot = 0;
+  while (slot < 3 && lastAx[slot] != ax && lastAx[slot] != -1) slot++;
+  if (lastAx[slot] == ax && lastKx[slot] == kx && !sliderForce) return;
+  lastAx[slot] = ax; lastKx[slot] = kx;
   uint16_t cb = hex(bg), ct = hex(track), cf = hex(fill);
   float r = th / 2.0f;
   for (int yy = 0; yy < ah; yy++) {
@@ -493,6 +532,7 @@ static void drawSlider(int ax, int ay, int aw, int ah, int x0, int x1, int cy, i
       blitBuf[yy * aw + xx] = c;
     }
   }
+  waitFrame();
   gfx->draw16bitRGBBitmap(ax, ay, blitBuf, aw, ah);
 }
 static void drawFilter() {
@@ -507,7 +547,7 @@ static void drawFooter() {
   drawFilter();
 }
 
-static void drawMain() { drawBar(); drawGrid(); drawFooter(); }
+static void drawMain() { sliderForce = true; drawBar(); drawGrid(); drawFooter(); sliderForce = false; }
 
 // ============================================================================
 // Fenêtres : mes morceaux, « Es-tu sûr ? », paramètres
@@ -724,6 +764,7 @@ static void drawChoices() {
   drawChoice(ST_ROW1, fxShown, T_HIDE, T_SHOW);
 }
 static void drawSettings() {
+  sliderForce = true;
   drawPanelBox(BTN, E_GEAR_T, T_SETTINGS);
   int lx = BOX_X + 24;
   blit(E_STAR_S, lx, ST_EXP + 4, PANEL);
@@ -748,6 +789,7 @@ static void drawSettings() {
   int w = numWidth(D15, t);
   drawNum(D15, t, lx + w / 2, ST_ROW2 + 92, PANEL, 0x93c5fd);
   blit(tx, lx + w + 6, ST_ROW2 + 92 - tx.h / 2, PANEL, 0x93c5fd);
+  sliderForce = false;
 }
 
 
@@ -951,6 +993,7 @@ static void drawMixFilter() {
              BG, LINE, 0x38bdf8);
 }
 static void drawMixer() {
+  sliderForce = true;
   gfx->fillScreen(hex(BG));
   gfx->fillRect(0, 0, W, BAR_H, hex(PANEL));
   button(MX_GRID_X, BY, MX_GRID_W, BH, 16, BTN, LINE); blitC(E_GRID, MX_GRID_X + MX_GRID_W / 2, BY + BH / 2, BTN);
@@ -960,6 +1003,7 @@ static void drawMixer() {
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
   blitC(E_WAVE_BIG, 34, MW_Y + 30, BG);
   drawMixFilter();
+  sliderForce = false;
 }
 static void openMixer() {
   mixPage = currentSlot >= 0 ? currentSlot / PER_PAGE : 0;
@@ -1262,6 +1306,12 @@ void setup() {
   loadAll();
 
   if (!gfx->begin()) { Serial.println("Écran : échec"); while (1) delay(1000); }
+  frameSyncBegin();
+  {
+    uint32_t t0 = micros();
+    for (int i = 0; i < 10; i++) waitFrame();
+    Serial.printf("Écran : %.1f images/s\n", 10e6f / (micros() - t0));
+  }
   pinMode(TFT_BL, OUTPUT); digitalWrite(TFT_BL, HIGH);
   gfx->fillScreen(hex(BG));
   blitC(E_KIT_ROBOT, W / 2, H / 2, BG);
