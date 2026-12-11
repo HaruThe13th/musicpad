@@ -814,10 +814,10 @@ static void drawSettings() {
 #define MX_CHAIN_W 118
 // Pads de boucles : 2 rangées de 4
 #define MP_X 8
-#define MP_Y 64
+#define MP_Y 76
 #define MP_W 128
-#define MP_H 128
-#define MP_GAP 8
+#define MP_H 100
+#define MP_GAP 6
 // Effets et filtre, en grand
 #define MF_Y 338
 #define MF_H 70
@@ -828,7 +828,7 @@ static void drawSettings() {
 
 static int mpX(int k) { return MP_X + (k % 4) * (MP_W + MP_GAP); }
 static int mpY(int k) { return MP_Y + (k / 4) * (MP_H + MP_GAP); }
-static void drawMixProgress(int k, int from, int to);
+static void drawMixProgress(int from, int to);
 // Bord seul d'un bouton dessiné par button(x, y, w, h, rad, …, bw) : exactement les mêmes
 // pixels que l'anneau entre ses deux rectangles arrondis, sans toucher l'intérieur.
 static bool inRound(int px, int py, int x, int y, int w, int h, int r) {
@@ -892,19 +892,32 @@ static void drawMixChain() {
   uint32_t fill = chain ? 0x0e7490 : BTN;
   labelButton(MX_CHAIN_X, MX_CHAIN_W, E_CHAIN, T_CHAIN, fill, chain ? 0x22d3ee : LINE);
 }
-// Avancée du tour sous la vignette : seuls les segments qui changent sont redessinés.
-static void drawMixProgress(int k, int from, int to) {
-  int sl = mixPage * PER_PAGE + k, x = mpX(k), y = mpY(k);
-  if (!songs[sl].used) return;
-  bool lit = ((mixOn >> sl) & 1) && ((mixWant >> sl) & 1);
-  uint32_t fill = lit ? PURPLE : BTN;
-  int seg = (MP_W - 24) / COLS;
+// Une seule barre d'avancée du tour, au-dessus des boucles : seuls les segments qui changent
+// sont redessinés.
+#define PR_Y 62
+#define PR_X 8
+#define PR_W (4 * MP_W + 3 * MP_GAP)
+static void drawMixProgress(int from, int to) {
+  int seg = PR_W / COLS;
+  bool lit = playing && mixOn;
   for (int c = 0; c < COLS; c++) {
     if (from >= 0 && c != from && c != to) continue;
-    bool cur = lit && playing && c == to;
-    gfx->fillRect(x + 12 + c * seg, y + MP_H - 18, seg - 2, 6,
-                  hex(cur ? 0xffffff : mix32(0xffffff, fill, lit ? 0.3f : 0.12f)));
+    bool cur = playing && c == to;
+    uint32_t col = cur ? (lit ? 0xffffff : MUTED) : (c % 4 == 0 ? 0x3a3a52 : 0x26263a);
+    gfx->fillRoundRect(PR_X + c * seg + 1, PR_Y, seg - 3, 8, 3, hex(col));
   }
+}
+// Boutons des sons, comme les étiquettes de la grille : on joue chaque son à la main.
+#define NT_Y 288
+#define NT_H 42
+#define NT_GAP 5
+#define NT_W ((PR_W - 8 * NT_GAP) / ROWS)
+uint32_t noteHitUntil[ROWS];
+static void drawMixNote(int r, bool hit) {
+  int x = PR_X + r * (NT_W + NT_GAP);
+  uint32_t fill = hit ? ROW_HEX[r] : mix32(ROW_HEX[r], BG, 0.22f);
+  gfx->fillRoundRect(x, NT_Y, NT_W, NT_H, 10, hex(fill));
+  blitC(*ROW_EMOJI[r], x + NT_W / 2, NT_Y + NT_H / 2, fill);
 }
 // Pad d'une boucle : animal, vignette, et l'avancée du tour quand elle joue.
 static void drawMixPad(int k) {
@@ -923,9 +936,8 @@ static void drawMixPad(int k) {
   button(x, y, MP_W, MP_H, 18, fill, border, 4);
   // le jaune ne passe que par drawRing, qui l'efface ensuite pixel pour pixel
   if (pending && mixBlink) drawRing(x, y, MP_W, MP_H, 18, 4, 0xfacc15);
-  blitC(*E_ANIMALS[sl], x + MP_W / 2, y + 30, fill);
-  drawThumb(x + 12, y + 56, MP_W - 24, 46, &so, lit ? 1 : 0.6f);
-  drawMixProgress(k, -1, playStep);
+  blitC(*E_ANIMALS[sl], x + MP_W / 2, y + 26, fill);
+  drawThumb(x + 12, y + 50, MP_W - 24, 42, &so, lit ? 1 : 0.6f);
 }
 // ---------- Disque de scratch ----------
 #define DK_X 672          // centre
@@ -999,6 +1011,8 @@ static void drawMixer() {
   button(MX_GRID_X, BY, MX_GRID_W, BH, 16, BTN, LINE); blitC(E_GRID, MX_GRID_X + MX_GRID_W / 2, BY + BH / 2, BTN);
   drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixFade(); drawMixRepeat(); drawMixChain();
   drawMixPads();
+  drawMixProgress(-1, playStep);
+  for (int r = 0; r < ROWS; r++) drawMixNote(r, false);
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
   blitC(E_WAVE_BIG, 34, MW_Y + 30, BG);
@@ -1034,7 +1048,7 @@ static void tapMixPad(int k) {
 // Appelé à chaque tour de loop() quand la table est affichée.
 static void mixerTick(uint32_t now) {
   static int shown = -1;
-  if (mixChanged) { mixChanged = false; drawMixPads(); drawMixPages(); shown = playStep; }
+  if (mixChanged) { mixChanged = false; drawMixPads(); drawMixPages(); drawMixProgress(-1, playStep); shown = playStep; }
   // clignotement : seulement les pads en attente
   bool b = (now / 250) % 2 == 0;
   if (b != mixBlink) {
@@ -1048,13 +1062,14 @@ static void mixerTick(uint32_t now) {
       drawRing(mpX(k), mpY(k), MP_W, MP_H, 18, 4, c);
     }
   }
-  // curseur : seulement les deux segments qui changent, sur les pads qui jouent
+  // curseur : seulement les deux segments qui changent
   int st = playStep;
   if (st != shown) {
-    for (int k = 0; k < PER_PAGE; k++)
-      if ((mixOn >> (mixPage * PER_PAGE + k)) & 1) drawMixProgress(k, shown < 0 ? 0 : shown, st);
+    if (shown < 0 || st < 0) drawMixProgress(-1, st); else drawMixProgress(shown, st);
     shown = st;
   }
+  for (int r = 0; r < ROWS; r++)
+    if (noteHitUntil[r] && now > noteHitUntil[r]) { noteHitUntil[r] = 0; drawMixNote(r, false); }
   // le disque tourne avec la musique ; doigt immobile = disque arrêté
   static uint32_t lastSpin = 0;
   if (scratchOn) {
@@ -1247,6 +1262,11 @@ static Drag pressMixer(int x, int y) {
   if (y >= MP_Y && y < MP_Y + 2 * MP_H + MP_GAP) {
     int c = (x - MP_X) / (MP_W + MP_GAP), r = (y - MP_Y) / (MP_H + MP_GAP);
     if (c >= 0 && c < 4 && r < 2) tapMixPad(r * 4 + c);
+    return D_NONE;
+  }
+  if (y >= NT_Y && y < NT_Y + NT_H && x < PR_X + PR_W) {
+    int r = (x - PR_X) / (NT_W + NT_GAP);
+    if (r >= 0 && r < ROWS) { queueSound(r); drawMixNote(r, true); noteHitUntil[r] = millis() + 150; }
     return D_NONE;
   }
   if (y >= MF_Y && y < MF_Y + MF_H) {
