@@ -29,7 +29,10 @@ Arduino_ESP32RGBPanel *panel = new Arduino_ESP32RGBPanel(
     8, 3, 46, 9, 1,              // B0..B4
     0, 4, 4, 8,                  // HSYNC pol, front, pulse, back (IPS)
     0, 4, 4, 8,                  // VSYNC pol, front, pulse, back
-    1, 13000000);                // PCLK actif sur front descendant, 13 MHz
+    1, 13000000,                 // PCLK actif sur front descendant, 13 MHz
+    false, 0, 0,
+    W * 10);                     // tampon intermédiaire en RAM interne : évite que l'image saute
+                                 // quand le CPU écrit dans la PSRAM en même temps que l'écran la lit
 Arduino_RGB_Display *gfx = new Arduino_RGB_Display(W, H, panel, 0, true);
 
 TAMC_GT911 tp(TOUCH_SDA, TOUCH_SCL, TOUCH_INT, TOUCH_RST, W, H);
@@ -162,9 +165,44 @@ void setup() {
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 5, nullptr, 0);
 }
 
+// Lecture directe du GT911. La bibliothèque TAMC déclare « relâché » à chaque lecture où
+// le GT911 n'a pas encore de nouvelle trame (bit 7 de 0x814E à 0) : un appui long
+// devenait plusieurs appuis, et la case s'allumait puis s'éteignait.
+static uint8_t gtRead8(uint16_t reg) {
+  Wire.beginTransmission(GT911_ADDR1);
+  Wire.write(reg >> 8); Wire.write(reg & 0xFF);
+  Wire.endTransmission();
+  Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)1);
+  return Wire.available() ? Wire.read() : 0;
+}
+
+// Renvoie true si une nouvelle trame avec au moins un doigt est arrivée.
+static bool touchPoint(int &x, int &y) {
+  uint8_t st = gtRead8(0x814E);
+  if (!(st & 0x80)) return false;           // pas de nouvelle trame : on ne conclut rien
+  uint8_t n = st & 0x0F;
+  if (n > 0) {
+    Wire.beginTransmission(GT911_ADDR1);
+    Wire.write(0x81); Wire.write(0x50);
+    Wire.endTransmission();
+    Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)4);
+    uint8_t d[4] = {0};
+    for (int i = 0; i < 4 && Wire.available(); i++) d[i] = Wire.read();
+    x = d[0] | (d[1] << 8);
+    y = d[2] | (d[3] << 8);
+  }
+  Wire.beginTransmission(GT911_ADDR1);      // acquitter la trame
+  Wire.write(0x81); Wire.write(0x4E); Wire.write(0);
+  Wire.endTransmission();
+  return n > 0;
+}
+
+#define RELEASE_MS 120   // sans doigt vu pendant ce délai, le doigt est levé
+
 void loop() {
   static int shownStep = -1;
-  static bool wasTouched = false;
+  static bool down = false;
+  static uint32_t lastSeen = 0;
 
   int s = playStep;
   if (s != shownStep) {
@@ -173,19 +211,23 @@ void loop() {
     shownStep = s;
   }
 
-  tp.read();
-  if (tp.isTouched && !wasTouched) {
-    int x = tp.points[0].x, y = tp.points[0].y;
-    Serial.printf("touche x=%d y=%d\n", x, y);
-    if (y >= TOP) {
-      int c = x / CW, r = (y - TOP) / CH;
-      if (c >= 0 && c < COLS && r >= 0 && r < ROWS) {
-        grid[r][c] = !grid[r][c];
-        if (grid[r][c]) trigger(r);   // on entend la case tout de suite
-        drawCell(r, c, c == shownStep);
+  int x, y;
+  if (touchPoint(x, y)) {
+    lastSeen = millis();
+    if (!down) {
+      down = true;
+      Serial.printf("touche x=%d y=%d\n", x, y);
+      if (y >= TOP) {
+        int c = x / CW, r = (y - TOP) / CH;
+        if (c >= 0 && c < COLS && r >= 0 && r < ROWS) {
+          grid[r][c] = !grid[r][c];
+          if (grid[r][c]) trigger(r);   // on entend la case tout de suite
+          drawCell(r, c, c == shownStep);
+        }
       }
     }
+  } else if (down && millis() - lastSeen > RELEASE_MS) {
+    down = false;
   }
-  wasTouched = tp.isTouched;
-  delay(10);
+  delay(5);
 }
