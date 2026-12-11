@@ -211,19 +211,26 @@ void loop() {
     shownStep = s;
   }
 
+  // Glisser = peindre : la première case touchée décide si l'on allume ou si l'on
+  // éteint, puis chaque nouvelle case traversée prend le même état.
+  static bool paintOn = true;
+  static int lastR = -1, lastC = -1;
   int x, y;
   if (touchPoint(x, y)) {
     lastSeen = millis();
+    int c = x / CW, r = (y - TOP) / CH;
+    bool inGrid = y >= TOP && c >= 0 && c < COLS && r >= 0 && r < ROWS;
     if (!down) {
       down = true;
-      Serial.printf("touche x=%d y=%d\n", x, y);
-      if (y >= TOP) {
-        int c = x / CW, r = (y - TOP) / CH;
-        if (c >= 0 && c < COLS && r >= 0 && r < ROWS) {
-          grid[r][c] = !grid[r][c];
-          if (grid[r][c]) trigger(r);   // on entend la case tout de suite
-          drawCell(r, c, c == shownStep);
-        }
+      lastR = lastC = -1;
+      if (inGrid) paintOn = !grid[r][c];
+    }
+    if (inGrid && (r != lastR || c != lastC)) {
+      lastR = r; lastC = c;
+      if (grid[r][c] != paintOn) {
+        grid[r][c] = paintOn;
+        if (paintOn) trigger(r);      // on entend la case tout de suite
+        drawCell(r, c, c == shownStep);
       }
     }
   } else if (down && millis() - lastSeen > RELEASE_MS) {
