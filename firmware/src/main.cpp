@@ -373,11 +373,11 @@ static int BW[B_COUNT] = {70, 96, 96, 96, 44, 50, 44, 46, 46, 46, 46, 46, 0};
 // En mode expert, les ambiances n'affichent que leur émoji pour laisser la place au bouton Mixage.
 static void barLayout() {
   for (int k = 0; k < 3; k++) {
-    BX[B_KIT0 + k] = expert ? 82 + k * 58 : 82 + k * 100;
-    BW[B_KIT0 + k] = expert ? 54 : 96;
+    BX[B_KIT0 + k] = expert ? 140 + k * 80 : 82 + k * 100;
+    BW[B_KIT0 + k] = expert ? 74 : 96;
   }
-  BX[B_MIX] = expert ? 258 : -200;
-  BW[B_MIX] = expert ? 120 : 0;
+  BX[B_MIX] = expert ? 82 : -200;   // à la place du bouton 🎹 de la table de mixage, à droite de ▶
+  BW[B_MIX] = expert ? 52 : 0;
 }
 
 // Pads d'effets et filtre
@@ -439,7 +439,10 @@ static void drawBar() {
   barLayout();
   gfx->fillRect(0, 0, W, BAR_H, hex(PANEL));
   drawPlay(); drawKits(); drawTempo();
-  if (expert) labelButton(BX[B_MIX], BW[B_MIX], E_MIXER, T_MIXER, 0x0e7490, 0x22d3ee);
+  if (expert) {
+    button(BX[B_MIX], BY, BW[B_MIX], BH, 16, 0x0e7490, 0x22d3ee);
+    blitC(E_MIXER, BX[B_MIX] + BW[B_MIX] / 2, BY + BH / 2, 0x0e7490);
+  }
   drawIconButton(B_SAVE, E_SAVE); drawIconButton(B_LOAD, E_LOAD); drawIconButton(B_SURPRISE, E_DICE);
   drawClear(); drawIconButton(B_SETTINGS, E_GEAR);
 }
