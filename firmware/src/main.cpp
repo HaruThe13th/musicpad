@@ -70,12 +70,14 @@ bool expert = false;
 volatile uint32_t mixOn = 0, mixWant = 0;   // un bit par case de morceau
 volatile bool mixChanged = false;           // la tâche audio a appliqué un changement
 volatile bool mixerOpen = false;            // écran de mixage affiché : la grille se tait
-bool chain = false;                         // « Enchaîner » : lancer une boucle arrête les autres
+volatile bool chain = false;                         // « Enchaîner » : lancer une boucle arrête les autres
 int mixPage = 0;
 // Disque de scratch : tant que le doigt est dessus, on rejoue les dernières secondes de son
 // à la vitesse du doigt (en avant, en arrière, arrêté). Le tempo continue en dessous.
 volatile bool scratchOn = false;
 volatile float scratchRate = 0;   // 1 = vitesse normale du disque
+volatile bool repeatOn = false;   // bouton Répéter tenu
+volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en fondu (Enchaîner)
 #define HIST_N 65536              // ≈ 3 s de son gardé en mémoire
 float *hist;
 
@@ -160,7 +162,9 @@ static void audioTask(void *) {
   float fCur = 20000, qCur = 0.7f;
   uint32_t hw = 0;              // où l'on écrit dans l'historique
   float back = 1, rate = 0, g = 0;  // tête du disque (échantillons derrière le présent), vitesse, part du disque
-  bool wasOn = false;
+  bool wasOn = false, wasRep = false;
+  uint32_t repStart = 0, repLen = 1, repPos = 0;
+  float gr = 0;
   for (;;) {
     while (qTail != qHead) {
       int it = qItems[qTail];
@@ -180,31 +184,66 @@ static void audioTask(void *) {
     float master = volume / 100.0f * 0.9f;
     uint32_t perStep = (uint32_t)(SR * 60.0f / bpm / 4);   // doubles croches
     for (int i = 0; i < 256; i++) {
+      bool on = scratchOn;
+      if (on && !wasOn) { back = 1; rate = 0; }
+      if (!on && wasOn && playing && step >= 0) {
+        // doigt levé : le morceau repart là où le disque l'a laissé, comme sur une platine
+        uint32_t B = (uint32_t)back, loop = perStep * COLS;
+        uint32_t P = ((uint32_t)step * perStep + counter + loop - B % loop) % loop;
+        step = P / perStep; counter = P % perStep;
+        if (counter == 0) step = (step + COLS - 1) % COLS;   // au prochain échantillon on joue ce pas
+        hw = (hw + HIST_N - B % HIST_N) & (HIST_N - 1);       // la bande est rembobinée aussi
+        back = 1;
+      }
+      wasOn = on;
       if (!playing) { step = -1; counter = 0; playStep = -1; }
-      else if (counter == 0) {
+      else if (!on && counter == 0) {
         step = (step + 1) % COLS;
-        if (step == 0 && mixOn != mixWant) { mixOn = mixWant; mixChanged = true; }
+        if (step == 0) {
+          if (fadeOut) { mixOn &= ~fadeOut; fadeOut = 0; fadeIn = 0; mixChanged = true; }
+          if (mixOn != mixWant) {
+            if (chain) {   // enchaîner en fondu : l'ancienne boucle s'éteint pendant que la nouvelle monte
+              fadeOut = mixOn & ~mixWant; fadeIn = mixWant & ~mixOn;
+              mixOn = mixWant | fadeOut;
+            } else mixOn = mixWant;
+            mixChanged = true;
+          }
+        }
         playStep = step;
         if (!mixerOpen) {
           for (int r = 0; r < ROWS; r++)
             if (grid[r][step]) mixPlay(rowSample(r, kit), rowGain(r));
         } else {
           // table de mixage : chaque boucle lancée joue avec sa propre ambiance, au même tempo
-          uint32_t on = mixOn;
+          uint32_t onB = mixOn, fo = fadeOut & ~mixWant, fi = fadeIn;
           for (int sl = 0; sl < SLOTS; sl++) {
-            if (!((on >> sl) & 1) || !songs[sl].used) continue;
+            if (!((onB >> sl) & 1) || !songs[sl].used) continue;
+            float lg = 0.7f;
+            if ((fo >> sl) & 1) lg *= (COLS - step) / (float)COLS;
+            else if ((fi >> sl) & 1) lg *= (step + 1) / (float)COLS;
             const Song &so = songs[sl];
             for (int r = 0; r < ROWS; r++)
-              if ((so.rows[r] >> step) & 1) mixPlay(rowSample(r, so.kit), rowGain(r) * 0.7f);
+              if ((so.rows[r] >> step) & 1) mixPlay(rowSample(r, so.kit), rowGain(r) * lg);
           }
         }
       }
-      if (playing && ++counter >= perStep) counter = 0;
-      float x = mixNext() * master;
+      if (playing && !on && ++counter >= perStep) counter = 0;
+      float x = on ? 0.0f : mixNext() * master;   // doigt sur le disque : le morceau est tenu
+      float live = x;
+      // Répéter : la dernière croche tourne en boucle, le tempo continue dessous
+      bool rp = repeatOn && playing;
+      if (rp && !wasRep) { repLen = perStep * 2; repStart = (hw + HIST_N - repLen) & (HIST_N - 1); repPos = 0; }
+      wasRep = rp;
+      if (rp || gr > 0.001f) {
+        float e = 1;
+        if (repPos < 64) e = repPos / 64.0f;                       // pas de clic aux raccords
+        else if (repPos > repLen - 64) e = (repLen - repPos) / 64.0f;
+        float rs = hist[(repStart + repPos) & (HIST_N - 1)] * e;
+        if (++repPos >= repLen) repPos = 0;
+        gr += ((rp ? 1.0f : 0.0f) - gr) * 0.004f;
+        x = x * (1 - gr) + rs * gr;
+      } else gr = 0;
       // disque de scratch
-      bool on = scratchOn;
-      if (on && !wasOn) { back = 1; rate = 0; }
-      wasOn = on;
       if (on || g > 0.001f) {
         rate += (scratchRate * on - rate) * 0.003f;   // doigt lissé sur ≈ 15 ms
         back += (on || !playing ? 0.0f : 1.0f) - rate;   // distance derrière le présent
@@ -216,13 +255,10 @@ static void audioTask(void *) {
         float a = hist[i0 & (HIST_N - 1)], b = hist[(i0 + 1) & (HIST_N - 1)];
         float sc = a + (b - a) * fr;
         g += ((on ? 1.0f : 0.0f) - g) * 0.004f;       // fondu ≈ 10 ms, sans clic
-        if (!on && playing) { hist[hw] = x; hw = (hw + 1) & (HIST_N - 1); }
         x = x * (1 - g) + sc * g;
-      } else {
-        // à l'arrêt, on garde la musique d'avant : le disque se scratche aussi musique arrêtée
-        if (playing) { hist[hw] = x; hw = (hw + 1) & (HIST_N - 1); }
-        g = 0;
-      }
+      } else g = 0;
+      // la bande garde le morceau tel qu'il joue (ni répété ni scratché), à l'arrêt elle ne bouge pas
+      if (!on && playing) { hist[hw] = live; hw = (hw + 1) & (HIST_N - 1); }
       float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       int16_t o = (int16_t)(tanhf(y) * 26000);   // limiteur doux, à la place du compresseur web
@@ -709,9 +745,11 @@ static void drawSettings() {
 #define MX_BPM_X 248
 #define MX_FAST_X 300
 #define MX_PAGE_X 356
-#define MX_PAGE_W 54
-#define MX_CHAIN_X 600
-#define MX_CHAIN_W 194
+#define MX_PAGE_W 44
+#define MX_REP_X 556
+#define MX_REP_W 112
+#define MX_CHAIN_X 674
+#define MX_CHAIN_W 120
 // Pads de boucles : 2 rangées de 4
 #define MP_X 8
 #define MP_Y 64
@@ -780,6 +818,10 @@ static void drawMixPages() {
     drawNum(D24, n, x + MX_PAGE_W / 2, BY + BH / 2, fill, on ? 0x111111 : TEXT);
     if ((mixWant >> (p * PER_PAGE)) & 0xff) gfx->fillCircle(x + MX_PAGE_W - 9, BY + 9, 4, hex(on ? 0x111111 : TEXT));
   }
+}
+static void drawMixRepeat() {
+  bool on = repeatOn;
+  labelButton(MX_REP_X, MX_REP_W, E_REPEAT, T_REPEAT, on ? 0xea580c : BTN, on ? 0xfdba74 : LINE);
 }
 static void drawMixChain() {
   uint32_t fill = chain ? 0x0e7490 : BTN;
@@ -892,7 +934,7 @@ static void drawMixer() {
   gfx->fillScreen(hex(BG));
   gfx->fillRect(0, 0, W, BAR_H, hex(PANEL));
   labelButton(MX_GRID_X, MX_GRID_W, E_GRID, T_GRID, BTN, LINE);
-  drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixChain();
+  drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixRepeat(); drawMixChain();
   drawMixPads();
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
@@ -908,6 +950,7 @@ static void openMixer() {
 static void discUp();
 static void closeMixer() {
   if (scratchOn) discUp();
+  repeatOn = false; fadeOut = fadeIn = 0;
   mixWant = 0; mixOn = 0;   // en quittant la table, les boucles s'arrêtent et la grille reprend
   mixerOpen = false;
   closePanel();
@@ -1086,7 +1129,7 @@ static void serialTools() {
 }
 
 // Ce que le doigt a touché en se posant : décide de ce que fait le glissé.
-enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH };
+enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH, D_REPEAT };
 
 static Drag pressMain(int x, int y) {
   if (y < BAR_H) { barTap(x); return D_NONE; }
@@ -1119,6 +1162,9 @@ static Drag pressMixer(int x, int y) {
     else if (x >= MX_PAGE_X && x < MX_PAGE_X + PAGES * (MX_PAGE_W + 6)) {
       int p = (x - MX_PAGE_X) / (MX_PAGE_W + 6);
       if (p != mixPage) { mixPage = p; drawMixPages(); drawMixPads(); }
+    } else if (x >= MX_REP_X && x < MX_REP_X + MX_REP_W) {   // tenu = la croche se répète
+      repeatOn = true; drawMixRepeat();
+      return D_REPEAT;
     } else if (x >= MX_CHAIN_X) { chain = !chain; drawMixChain(); }
     return D_NONE;
   }
@@ -1286,6 +1332,7 @@ void loop() {
     down = false;
     if (drag == D_VOLUME) saveSettings();
     if (drag == D_SCRATCH) discUp();
+    if (drag == D_REPEAT) { repeatOn = false; if (mode == M_MIXER) drawMixRepeat(); }
     drag = D_NONE;
   }
   delay(5);

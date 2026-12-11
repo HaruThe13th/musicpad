@@ -36,7 +36,7 @@ EMOJIS = [
     ("E_OK_BIG", "✅", 64), ("E_NOTE_BIG", "🎵", 64), ("E_OK", "✅", 24), ("E_NO", "❌", 24),
     ("E_LOAD_S", "📂", 24), ("E_FX_SET", "🎆", 24), ("E_VOLUME", "🔊", 24),
     # mode expert
-    ("E_STAR_S", "⭐", 24), ("E_MIXER", "🎛️", 26), ("E_CHAIN", "➡️", 26), ("E_GRID", "🎹", 26),
+    ("E_STAR_S", "⭐", 24), ("E_MIXER", "🎛️", 26), ("E_CHAIN", "➡️", 24), ("E_REPEAT", "🔁", 24), ("E_GRID", "🎹", 26),
     ("E_WAVE_BIG", "🌊", 36),
 ]
 ANIMALS = "🐱 🐶 🦊 🐸 🐼 🦁 🐙 🦄 🐰 🐻 🐨 🐯 🐮 🐷 🐵 🐔 🐧 🐢 🐝 🦋 🐞 🐬 🐳 🦀 🦖 🐲 🦒 🐘 🦔 🦉 🦜 🐌".split()
@@ -59,7 +59,7 @@ TEXTS = [
     ("T_SET_FX", "Pads d'effets", 20),
     ("T_SET_FX_HELP", "Les 8 gros boutons d'effets et le filtre, en bas.", 15),
     ("T_HIDE", "Cacher", 18), ("T_SHOW", "Afficher", 18), ("T_VOLUME", "Volume", 20),
-    ("T_MIXER", "Mixage", 17), ("T_CHAIN", "Enchaîner", 17), ("T_GRID", "Grille", 17),
+    ("T_MIXER", "Mixage", 17), ("T_CHAIN", "Enchaîner", 16), ("T_REPEAT", "Répéter", 16), ("T_GRID", "Grille", 17),
     ("T_EXPERT", "Mode expert", 20),
     ("T_EXP_H1", "Une table de mixage : enchaîner tes boucles", 15),
     ("T_EXP_H2", "enregistrées et jouer des effets par-dessus.", 15),
