@@ -79,6 +79,8 @@ int mixPage = 0;
 volatile bool scratchOn = false;
 volatile float scratchRate = 0;   // 1 = vitesse normale du disque
 volatile bool repeatOn = false;   // bouton Répéter tenu
+volatile float mixFilt = 0;       // filtre DJ du mixage : -1 passe-bas, 0 neutre, +1 passe-haut
+volatile float xfade = 0.5f;      // crossfader : 0 = côté A seul, 1 = côté B seul
 volatile float echoV = 0;         // fader d'écho de la table de mixage, 0 = sec
 volatile float discPos = 0;       // où en est le morceau dans la mesure, 0 à 1 (cadran du disque)
 volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en train de descendre / monter (Fondu)
@@ -165,7 +167,7 @@ static void audioTask(void *) {
   int step = -1;
   // Filtre magique : passe-bas après le mélange, réglages lissés comme setTargetAtTime.
   float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  float fCur = 20000, qCur = 0.7f;
+  float vCur = 0, qCur = 0.7f;
   uint32_t hw = 0;              // où l'on écrit dans l'historique
   float back = 1, rate = 0, g = 0;  // tête du disque (échantillons derrière le présent), vitesse, part du disque
   bool wasOn = false, wasRep = false;
@@ -180,14 +182,21 @@ static void audioTask(void *) {
       else mixPlay(rowSample(it, kit), rowGain(it));
       qTail = (qTail + 1) % QLEN;
     }
-    float v = filterV;
-    float fT = 150 * powf(20000.0f / 150, v), qT = v > 0.97f ? 0.7f : 7;
-    fCur += (fT - fCur) * 0.32f;       // constante de temps 30 ms pour des blocs de 11,6 ms
+    // Filtre : position de -1 (passe-bas fermé) à +1 (passe-haut fermé), 0 = neutre.
+    // La grille n'a que la moitié passe-bas (fader web) ; la table de mixage a les deux.
+    float vT = mixerOpen ? mixFilt : filterV - 1;
+    vCur += (vT - vCur) * 0.32f;       // constante de temps 30 ms pour des blocs de 11,6 ms
+    float qT = fabsf(vT) < 0.03f ? 0.7f : 7;
     qCur += (qT - qCur) * 0.2f;        // 50 ms
     {
-      float f = fminf(fCur, SR * 0.45f), w = 2 * PI * f / SR, c = cosf(w);
+      bool hp = vCur > 0.001f;
+      float f = hp ? 20 * powf(6000.0f / 20, vCur) : 150 * powf(20000.0f / 150, 1 + vCur);
+      f = fminf(f, SR * 0.45f);
+      float w = 2 * PI * f / SR, c = cosf(w);
       float al = sinf(w) / (2 * powf(10, qCur / 20)), a0 = 1 + al;
-      b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+      if (hp) { b0 = (1 + c) / 2 / a0; b1 = -(1 + c) / a0; }
+      else { b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; }
+      b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
     }
     float master = volume / 100.0f * 0.9f;
     eW += ((mixerOpen ? echoV : 0.0f) * 0.8f - eW) * 0.3f;   // lissé par bloc
@@ -228,6 +237,10 @@ static void audioTask(void *) {
           for (int sl = 0; sl < SLOTS; sl++) {
             if (!((onB >> sl) & 1) || !songs[sl].used) continue;
             float lg = 0.7f;
+            // crossfader : colonnes 1-2 = côté A, 3-4 = côté B ; au milieu les deux à fond
+            float xf = xfade;
+            lg *= ((sl % PER_PAGE) % 4 < 2) ? fminf(1, 2 * (1 - xf)) : fminf(1, 2 * xf);
+            if (lg < 0.005f) continue;
             if ((fo >> sl) & 1) lg *= (COLS - step) / (float)COLS;
             else if ((fi >> sl) & 1) lg *= (step + 1) / (float)COLS;
             const Song &so = songs[sl];
@@ -538,11 +551,13 @@ static void waitFrame() {
 // Curseur dessiné d'un bloc hors écran puis envoyé : rien n'est effacé à l'écran, donc pas de
 // clignotement quand on le fait glisser. Zone [ax, ax+aw) × [ay, ay+ah) ; piste de x0 à x1.
 static void drawSlider(int ax, int ay, int aw, int ah, int x0, int x1, int cy, int th, int kr, int kx,
-                       uint32_t bg, uint32_t track, uint32_t fill) {
+                       uint32_t bg, uint32_t track, uint32_t fill, int from = -1, bool mid = false) {
+  if (from < 0) from = x0;   // la couleur remplit la piste de « from » jusqu'au bouton
+  int fa = min(from, kx), fb = max(from, kx), xm = (x0 + x1) / 2;
   if (aw * ah > 640 * 80) return;
-  static int lastAx[4] = {-1, -1, -1, -1}, lastKx[4];   // rien n'a bougé : rien à redessiner
+  static int lastAx[8] = {-1, -1, -1, -1, -1, -1, -1, -1}, lastKx[8];   // rien n'a bougé : rien à redessiner
   int slot = 0;
-  while (slot < 3 && lastAx[slot] != ax && lastAx[slot] != -1) slot++;
+  while (slot < 7 && lastAx[slot] != ax && lastAx[slot] != -1) slot++;
   if (lastAx[slot] == ax && lastKx[slot] == kx && !sliderForce) return;
   lastAx[slot] = ax; lastKx[slot] = kx;
   uint16_t cb = hex(bg), ct = hex(track), cf = hex(fill);
@@ -554,7 +569,8 @@ static void drawSlider(int ax, int ay, int aw, int ah, int x0, int x1, int cy, i
       uint16_t c = cb;
       // piste à bouts ronds
       float cx = px < x0 + r ? x0 + r : px > x1 - r ? x1 - r : px;
-      if ((px - cx) * (px - cx) + dy * dy <= r * r) c = px <= kx ? cf : ct;
+      if ((px - cx) * (px - cx) + dy * dy <= r * r) c = (px >= fa && px <= fb) ? cf : ct;
+      if (mid && fabsf(px - xm) < 1.5f && fabsf(dy) < r + 7) c = hex(MUTED);   // repère du milieu
       float kd = px - kx;
       if (kd * kd + dy * dy <= kr * kr) c = cf;   // bouton
       blitBuf[yy * aw + xx] = c;
@@ -855,10 +871,12 @@ static void drawSettings() {
 #define MF_X 8
 // Deux faders côte à côte : filtre 🌊 à gauche, écho 🏔️ à droite
 #define MW_Y 406
-#define MW_X0 56
-#define MW_X1 350
-#define ME_X0 448
-#define ME_X1 776
+#define MW_X0 48
+#define MW_X1 246
+#define ME_X0 312
+#define ME_X1 510
+#define MX_X0 582
+#define MX_X1 750
 
 static int mpX(int k) { return MP_X + (k % 4) * (MP_W + MP_GAP); }
 static int mpY(int k) { return MP_Y + (k / 4) * (MP_H + MP_GAP); }
@@ -985,6 +1003,7 @@ static void drawMixPad(int k) {
   if (pending && mixBlink) drawRing(x, y, MP_W, MP_H, 18, 4, 0xfacc15);
   blitC(*E_ANIMALS[sl], x + MP_W / 2, y + 26, fill);
   drawThumb(x + 12, y + 50, MP_W - 24, 42, &so, lit ? 1 : 0.6f);
+  blitC(k % 4 < 2 ? T_PA : T_PB, x + 16, y + 16, fill, k % 4 < 2 ? 0xf472b6 : 0x38bdf8);   // côté du crossfader
 }
 // ---------- Disque de scratch ----------
 #define DK_X 672          // centre
@@ -1057,11 +1076,16 @@ static void drawMixFx(int i, bool hit) {
   blitC(*FX_EMOJI[i], x + MF_W / 2, MF_Y + 22, fill);
   blitC(*FX_TEXT[i], x + MF_W / 2, MF_Y + MF_H - 12, fill, hit ? 0x111111 : TEXT);
 }
-static int mixFilterX() { return MW_X0 + (int)(filterV * (MW_X1 - MW_X0)); }
+static int mixFilterX() { return MW_X0 + (int)((mixFilt + 1) / 2 * (MW_X1 - MW_X0)); }
+static void drawMixXfade() {
+  int kx = MX_X0 + (int)(xfade * (MX_X1 - MX_X0));
+  drawSlider(MX_X0 - 22, MW_Y, MX_X1 - MX_X0 + 44, 62, MX_X0, MX_X1, MW_Y + 30, 10, 20, kx,
+             BG, LINE, 0xf1f1f7, kx, true);
+}
 static void drawMixEcho();
 static void drawMixFilter() {
   drawSlider(MW_X0 - 22, MW_Y, MW_X1 - MW_X0 + 44, 62, MW_X0, MW_X1, MW_Y + 30, 10, 20, mixFilterX(),
-             BG, LINE, 0x38bdf8);
+             BG, LINE, 0x38bdf8, (MW_X0 + MW_X1) / 2, true);
 }
 static void drawMixEcho() {
   int kx = ME_X0 + (int)(echoV * (ME_X1 - ME_X0));
@@ -1080,10 +1104,13 @@ static void drawMixer() {
   drawMixKits();
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
-  blitC(E_WAVE, 18, MW_Y + 30, BG);
+  blitC(E_WAVE, 16, MW_Y + 30, BG);
   drawMixFilter();
-  blitC(E_ECHO, 400, MW_Y + 30, BG);
+  blitC(E_ECHO, 278, MW_Y + 30, BG);
   drawMixEcho();
+  blitC(T_XA, 548, MW_Y + 30, BG, 0xf472b6);
+  drawMixXfade();
+  blitC(T_XB, 786, MW_Y + 30, BG, 0x38bdf8);
   sliderForce = false;
 }
 static void openMixer() {
@@ -1278,7 +1305,7 @@ static void serialTools() {
 }
 
 // Ce que le doigt a touché en se posant : décide de ce que fait le glissé.
-enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH, D_REPEAT, D_MECHO };
+enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH, D_REPEAT, D_MECHO, D_MXFADE };
 
 static Drag pressMain(int x, int y) {
   if (y < BAR_H) { barTap(x); return D_NONE; }
@@ -1345,7 +1372,7 @@ static Drag pressMixer(int x, int y) {
     if (i >= 0 && i < FX_COUNT) { queueSound(Q_FX + i); drawMixFx(i, true); padHitUntil[i] = millis() + 180; }
     return D_NONE;
   }
-  if (y >= MW_Y - 4) return x < (MW_X1 + ME_X0) / 2 ? D_MFILTER : D_MECHO;
+  if (y >= MW_Y - 4) return x < (MW_X1 + ME_X0) / 2 ? D_MFILTER : x < (ME_X1 + MX_X0) / 2 ? D_MECHO : D_MXFADE;
   return D_NONE;
 }
 
@@ -1479,8 +1506,15 @@ static void fingerAt(int id, int x, int y, uint32_t now, int shownStep) {
     echoV = constrain((float)(x - ME_X0) / (ME_X1 - ME_X0), 0.0f, 1.0f);
     drawMixEcho();
   } else if (drag == D_MFILTER && mode == M_MIXER) {
-    filterV = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0), 0.0f, 1.0f);
+    float v = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0) * 2 - 1, -1.0f, 1.0f);
+    if (fabsf(v) < 0.06f) v = 0;   // le milieu « accroche » : facile de revenir au neutre
+    mixFilt = v;
     drawMixFilter();
+  } else if (drag == D_MXFADE && mode == M_MIXER) {
+    float v = constrain((float)(x - MX_X0) / (MX_X1 - MX_X0), 0.0f, 1.0f);
+    if (fabsf(v - 0.5f) < 0.05f) v = 0.5f;
+    xfade = v;
+    drawMixXfade();
   } else if (drag == D_VOLUME && mode == M_SETTINGS) {
     volume = constrain((x - VOL_X0) * 100 / (VOL_X1 - VOL_X0), 0, 100);
     drawVolume();

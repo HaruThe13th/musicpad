@@ -51,6 +51,7 @@ TEXTS = [
     ("T_FX_LASER", "Laser", 13), ("T_FX_ROBOT", "Robot", 13), ("T_FX_ROCKET", "Fusée", 13),
     ("T_FX_BOOM", "Boum", 13), ("T_FX_BOING", "Boing", 13), ("T_FX_CHORD", "Accord", 13),
     ("T_FX_SCRATCH", "Scratch", 13), ("T_FX_SIREN", "Sirène", 13),
+    ("T_XA", "A", 22), ("T_XB", "B", 22), ("T_PA", "A", 14), ("T_PB", "B", 14),
     ("T_FX_HORN", "Corne", 13), ("T_FX_COIN", "Pièce", 13), ("T_FX_CROWD", "Foule", 13),
     ("T_SAVE_TITLE", "Enregistrer ma boucle", 24), ("T_LOAD_TITLE", "Charger une boucle", 24),
     ("T_SETTINGS", "Paramètres", 24),
