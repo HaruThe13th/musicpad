@@ -72,6 +72,12 @@ volatile bool mixChanged = false;           // la tâche audio a appliqué un ch
 volatile bool mixerOpen = false;            // écran de mixage affiché : la grille se tait
 bool chain = false;                         // « Enchaîner » : lancer une boucle arrête les autres
 int mixPage = 0;
+// Disque de scratch : tant que le doigt est dessus, on rejoue les dernières secondes de son
+// à la vitesse du doigt (en avant, en arrière, arrêté). Le tempo continue en dessous.
+volatile bool scratchOn = false;
+volatile float scratchRate = 0;   // 1 = vitesse normale du disque
+#define HIST_N 65536              // ≈ 3 s de son gardé en mémoire
+float *hist;
 
 struct Song { uint8_t used, kit, bpm, pad; uint16_t rows[ROWS]; };
 Song songs[SLOTS];
@@ -152,6 +158,9 @@ static void audioTask(void *) {
   // Filtre magique : passe-bas après le mélange, réglages lissés comme setTargetAtTime.
   float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   float fCur = 20000, qCur = 0.7f;
+  uint32_t hw = 0;              // où l'on écrit dans l'historique
+  float back = 1, rate = 0, g = 0;  // tête du disque (échantillons derrière le présent), vitesse, part du disque
+  bool wasOn = false;
   for (;;) {
     while (qTail != qHead) {
       int it = qItems[qTail];
@@ -192,6 +201,28 @@ static void audioTask(void *) {
       }
       if (playing && ++counter >= perStep) counter = 0;
       float x = mixNext() * master;
+      // disque de scratch
+      bool on = scratchOn;
+      if (on && !wasOn) { back = 1; rate = 0; }
+      wasOn = on;
+      if (on || g > 0.001f) {
+        rate += (scratchRate * on - rate) * 0.003f;   // doigt lissé sur ≈ 15 ms
+        back += (on || !playing ? 0.0f : 1.0f) - rate;   // distance derrière le présent
+        if (back < 1) { back = 1; rate = 0; }         // pas plus loin que le présent
+        if (back > HIST_N - 4) { back = HIST_N - 4; rate = 0; }
+        float pos = (float)hw - back + HIST_N;
+        int i0 = (int)pos;
+        float fr = pos - i0;
+        float a = hist[i0 & (HIST_N - 1)], b = hist[(i0 + 1) & (HIST_N - 1)];
+        float sc = a + (b - a) * fr;
+        g += ((on ? 1.0f : 0.0f) - g) * 0.004f;       // fondu ≈ 10 ms, sans clic
+        if (!on && playing) { hist[hw] = x; hw = (hw + 1) & (HIST_N - 1); }
+        x = x * (1 - g) + sc * g;
+      } else {
+        // à l'arrêt, on garde la musique d'avant : le disque se scratche aussi musique arrêtée
+        if (playing) { hist[hw] = x; hw = (hw + 1) & (HIST_N - 1); }
+        g = 0;
+      }
       float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       int16_t o = (int16_t)(tanhf(y) * 26000);   // limiteur doux, à la place du compresseur web
@@ -684,7 +715,7 @@ static void drawSettings() {
 // Pads de boucles : 2 rangées de 4
 #define MP_X 8
 #define MP_Y 64
-#define MP_W 190
+#define MP_W 128
 #define MP_H 128
 #define MP_GAP 8
 // Effets et filtre, en grand
@@ -785,9 +816,61 @@ static void drawMixPad(int k) {
   button(x, y, MP_W, MP_H, 18, fill, border, 4);
   // le jaune ne passe que par drawRing, qui l'efface ensuite pixel pour pixel
   if (pending && mixBlink) drawRing(x, y, MP_W, MP_H, 18, 4, 0xfacc15);
-  blitC(*E_ANIMALS[sl], x + 32, y + (MP_H - 24) / 2 + 2, fill);
-  drawThumb(x + 60, y + 12, MP_W - 72, MP_H - 42, &so, lit ? 1 : 0.6f);
+  blitC(*E_ANIMALS[sl], x + MP_W / 2, y + 30, fill);
+  drawThumb(x + 12, y + 56, MP_W - 24, 46, &so, lit ? 1 : 0.6f);
   drawMixProgress(k, -1, playStep);
+}
+// ---------- Disque de scratch ----------
+#define DK_X 672          // centre
+#define DK_Y 196
+#define DK_R 116
+#define DK_BAND 100       // rayon de la piste du repère, sans sillons
+float dkAngle = 0;        // angle du repère blanc
+int dkShownX = -100, dkShownY = -100;
+static void drawDiscMark() {
+  int mx = DK_X + (int)(cosf(dkAngle) * DK_BAND), my = DK_Y + (int)(sinf(dkAngle) * DK_BAND);
+  if (mx == dkShownX && my == dkShownY) return;
+  gfx->fillCircle(dkShownX, dkShownY, 8, hex(0x18181b));   // efface l'ancien repère
+  gfx->fillCircle(mx, my, 7, hex(scratchOn ? 0xfacc15 : 0xffffff));
+  dkShownX = mx; dkShownY = my;
+}
+static void drawDisc() {
+  gfx->fillCircle(DK_X, DK_Y, DK_R, hex(0x3f3f46));
+  gfx->fillCircle(DK_X, DK_Y, DK_R - 3, hex(0x18181b));
+  for (int r = 40; r < 86; r += 6) gfx->drawCircle(DK_X, DK_Y, r, hex(0x27272a));   // sillons
+  gfx->fillCircle(DK_X, DK_Y, 34, hex(scratchOn ? 0xfacc15 : 0xec4899));            // étiquette
+  gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  dkShownX = dkShownY = -100;
+  drawDiscMark();
+}
+static float dkTouchA; static uint32_t dkTouchUs, dkLastMoveMs;
+static void discDown(int x, int y) {
+  dkTouchA = atan2f(y - DK_Y, x - DK_X);
+  dkTouchUs = micros(); dkLastMoveMs = millis();
+  scratchRate = 0; scratchOn = true;
+  gfx->fillCircle(DK_X, DK_Y, 34, hex(0xfacc15)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  dkShownX = dkShownY = -100; drawDiscMark();
+}
+static void discMove(int x, int y) {
+  float a = atan2f(y - DK_Y, x - DK_X), d = a - dkTouchA;
+  if (d > PI) d -= 2 * PI;
+  if (d < -PI) d += 2 * PI;
+  uint32_t us = micros();
+  float dt = (us - dkTouchUs) / 1e6f;
+  if (dt < 0.004f) return;
+  int dx = x - DK_X, dy = y - DK_Y;
+  if (dx * dx + dy * dy > 26 * 26) {   // trop près du centre, l'angle ne veut rien dire
+    // un tour de disque = 1,8 s de son, comme un 33 tours
+    scratchRate = constrain(d / (2 * PI) / dt * 1.8f, -4.0f, 4.0f);
+    dkAngle += d;
+    drawDiscMark();
+  }
+  dkTouchA = a; dkTouchUs = us; dkLastMoveMs = millis();
+}
+static void discUp() {
+  scratchOn = false; scratchRate = 0;
+  gfx->fillCircle(DK_X, DK_Y, 34, hex(0xec4899)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  dkShownX = dkShownY = -100; drawDiscMark();
 }
 static void drawMixPads() { for (int k = 0; k < PER_PAGE; k++) drawMixPad(k); }
 static void drawMixFx(int i, bool hit) {
@@ -811,6 +894,7 @@ static void drawMixer() {
   labelButton(MX_GRID_X, MX_GRID_W, E_GRID, T_GRID, BTN, LINE);
   drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixChain();
   drawMixPads();
+  drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
   blitC(E_WAVE_BIG, 34, MW_Y + 30, BG);
   drawMixFilter();
@@ -821,7 +905,9 @@ static void openMixer() {
   mode = M_MIXER;
   drawMixer();
 }
+static void discUp();
 static void closeMixer() {
+  if (scratchOn) discUp();
   mixWant = 0; mixOn = 0;   // en quittant la table, les boucles s'arrêtent et la grille reprend
   mixerOpen = false;
   closePanel();
@@ -862,6 +948,15 @@ static void mixerTick(uint32_t now) {
       if ((mixOn >> (mixPage * PER_PAGE + k)) & 1) drawMixProgress(k, shown < 0 ? 0 : shown, st);
     shown = st;
   }
+  // le disque tourne avec la musique ; doigt immobile = disque arrêté
+  static uint32_t lastSpin = 0;
+  if (scratchOn) {
+    if (now - dkLastMoveMs > 40) scratchRate = 0;
+  } else if (playing && now - lastSpin >= 30) {
+    dkAngle += 2 * PI * (now - lastSpin) / 1800.0f;
+    drawDiscMark();
+  }
+  if (now - lastSpin >= 30) lastSpin = now;
   if (mixNope >= 0 && now > mixNopeUntil) { int k = mixNope % PER_PAGE; mixNope = -1; drawMixPad(k); }
   for (int i = 0; i < FX_COUNT; i++)
     if (padHitUntil[i] && now > padHitUntil[i]) { padHitUntil[i] = 0; drawMixFx(i, false); }
@@ -991,7 +1086,7 @@ static void serialTools() {
 }
 
 // Ce que le doigt a touché en se posant : décide de ce que fait le glissé.
-enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER };
+enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH };
 
 static Drag pressMain(int x, int y) {
   if (y < BAR_H) { barTap(x); return D_NONE; }
@@ -1026,6 +1121,10 @@ static Drag pressMixer(int x, int y) {
       if (p != mixPage) { mixPage = p; drawMixPages(); drawMixPads(); }
     } else if (x >= MX_CHAIN_X) { chain = !chain; drawMixChain(); }
     return D_NONE;
+  }
+  {
+    int dx = x - DK_X, dy = y - DK_Y;
+    if (dx * dx + dy * dy <= DK_R * DK_R) { discDown(x, y); return D_SCRATCH; }
   }
   if (y >= MP_Y && y < MP_Y + 2 * MP_H + MP_GAP) {
     int c = (x - MP_X) / (MP_W + MP_GAP), r = (y - MP_Y) / (MP_H + MP_GAP);
@@ -1095,6 +1194,7 @@ void setup() {
 
   uint32_t t0 = millis();
   synthBuild();
+  hist = (float *)ps_calloc(HIST_N, sizeof(float));
   Serial.printf("Sons calculés en %lu ms, PSRAM libre %u Ko\n",
                 millis() - t0, ESP.getFreePsram() >> 10);
 
@@ -1173,6 +1273,8 @@ void loop() {
     } else if (drag == D_FILTER) {
       filterV = constrain((float)(x - FIL_X0) / (FIL_X1 - FIL_X0), 0.0f, 1.0f);
       drawFilter();
+    } else if (drag == D_SCRATCH && mode == M_MIXER) {
+      discMove(x, y);
     } else if (drag == D_MFILTER && mode == M_MIXER) {
       filterV = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0), 0.0f, 1.0f);
       drawMixFilter();
@@ -1183,6 +1285,7 @@ void loop() {
   } else if (down && now - lastSeen > RELEASE_MS) {
     down = false;
     if (drag == D_VOLUME) saveSettings();
+    if (drag == D_SCRATCH) discUp();
     drag = D_NONE;
   }
   delay(5);
