@@ -167,7 +167,8 @@ static void audioTask(void *) {
   int step = -1;
   // Filtre magique : passe-bas après le mélange, réglages lissés comme setTargetAtTime.
   float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
-  float vCur = 0, qCur = 0.7f;
+  float vCur = 0, qCur = 0.7f, qhCur = 0.7f;
+  float h0 = 1, h1 = 0, h2 = 0, ha1 = 0, ha2 = 0, hx1 = 0, hx2 = 0, hy1 = 0, hy2 = 0;   // passe-haut
   uint32_t hw = 0;              // où l'on écrit dans l'historique
   float back = 1, rate = 0, g = 0;  // tête du disque (échantillons derrière le présent), vitesse, part du disque
   bool wasOn = false, wasRep = false;
@@ -186,17 +187,22 @@ static void audioTask(void *) {
     // La grille n'a que la moitié passe-bas (fader web) ; la table de mixage a les deux.
     float vT = mixerOpen ? mixFilt : filterV - 1;
     vCur += (vT - vCur) * 0.32f;       // constante de temps 30 ms pour des blocs de 11,6 ms
-    float qT = fabsf(vT) < 0.03f ? 0.7f : 7;
+    // Deux filtres en série, chacun toujours actif : le passe-bas s'ouvre en grand au milieu,
+    // le passe-haut descend à 20 Hz. Aucune bascule d'un type à l'autre, donc aucun clic.
+    float qT = vT < -0.03f ? 7 : 0.7f, qhT = vT > 0.03f ? 7 : 0.7f;
     qCur += (qT - qCur) * 0.2f;        // 50 ms
+    qhCur += (qhT - qhCur) * 0.2f;
     {
-      bool hp = vCur > 0.001f;
-      float f = hp ? 20 * powf(6000.0f / 20, vCur) : 150 * powf(20000.0f / 150, 1 + vCur);
-      f = fminf(f, SR * 0.45f);
+      float f = fminf(150 * powf(20000.0f / 150, 1 + fminf(vCur, 0)), SR * 0.45f);
       float w = 2 * PI * f / SR, c = cosf(w);
       float al = sinf(w) / (2 * powf(10, qCur / 20)), a0 = 1 + al;
-      if (hp) { b0 = (1 + c) / 2 / a0; b1 = -(1 + c) / a0; }
-      else { b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; }
-      b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+      b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+    }
+    {
+      float f = 20 * powf(6000.0f / 20, fmaxf(vCur, 0));
+      float w = 2 * PI * f / SR, c = cosf(w);
+      float al = sinf(w) / (2 * powf(10, qhCur / 20)), a0 = 1 + al;
+      h0 = (1 + c) / 2 / a0; h1 = -(1 + c) / a0; h2 = h0; ha1 = -2 * c / a0; ha2 = (1 - al) / a0;
     }
     float master = volume / 100.0f * 0.9f;
     eW += ((mixerOpen ? echoV : 0.0f) * 0.8f - eW) * 0.3f;   // lissé par bloc
@@ -292,6 +298,9 @@ static void audioTask(void *) {
       }
       float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
       x2 = x1; x1 = x; y2 = y1; y1 = y;
+      float z = h0 * y + h1 * hx1 + h2 * hx2 - ha1 * hy1 - ha2 * hy2;
+      hx2 = hx1; hx1 = y; hy2 = hy1; hy1 = z;
+      y = z;
       int16_t o = (int16_t)(tanhf(y) * 26000);   // limiteur doux, à la place du compresseur web
       buf[2 * i] = o; buf[2 * i + 1] = o;
     }
