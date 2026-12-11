@@ -79,6 +79,7 @@ int mixPage = 0;
 volatile bool scratchOn = false;
 volatile float scratchRate = 0;   // 1 = vitesse normale du disque
 volatile bool repeatOn = false;   // bouton Répéter tenu
+volatile float discPos = 0;       // où en est le morceau dans la mesure, 0 à 1 (cadran du disque)
 volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en train de descendre / monter (Fondu)
 #define HIST_N 65536              // ≈ 3 s de son gardé en mémoire
 float *hist;
@@ -265,6 +266,12 @@ static void audioTask(void *) {
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       int16_t o = (int16_t)(tanhf(y) * 26000);   // limiteur doux, à la place du compresseur web
       buf[2 * i] = o; buf[2 * i + 1] = o;
+    }
+    if (playing && step >= 0) {   // position sous le repère du disque, rembobinage compris
+      float loop = (float)perStep * COLS;
+      float P = step * (float)perStep + counter - (scratchOn ? back : 0);
+      P = fmodf(P, loop); if (P < 0) P += loop;
+      discPos = P / loop;
     }
     i2s.write((uint8_t *)buf, sizeof(buf));   // bloque au rythme du DMA
   }
@@ -913,6 +920,19 @@ static void drawMixProgress(int from, int to) {
 #define NT_GAP 5
 #define NT_W ((PR_W - 8 * NT_GAP) / ROWS)
 uint32_t noteHitUntil[ROWS];
+// Ambiances (comme sur l'écran de la grille), sous le disque, à la hauteur des sons
+#define MK_X 556
+#define MK_W 74
+#define MK_GAP 6
+static void drawMixKits() {
+  for (int k = 0; k < KIT_COUNT; k++) {
+    int x = MK_X + k * (MK_W + MK_GAP);
+    bool on = k == kit;
+    uint32_t fill = on ? PURPLE : BTN;
+    button(x, NT_Y, MK_W, NT_H, 12, fill, on ? PURPLE_L : LINE);
+    blitC(*KIT_EMOJI[k], x + MK_W / 2, NT_Y + NT_H / 2, fill);
+  }
+}
 static void drawMixNote(int r, bool hit) {
   int x = PR_X + r * (NT_W + NT_GAP);
   uint32_t fill = hit ? ROW_HEX[r] : mix32(ROW_HEX[r], BG, 0.22f);
@@ -941,10 +961,11 @@ static void drawMixPad(int k) {
 }
 // ---------- Disque de scratch ----------
 #define DK_X 672          // centre
-#define DK_Y 196
-#define DK_R 116
-#define DK_BAND 100       // rayon de la piste du repère, sans sillons
-float dkAngle = 0;        // angle du repère blanc
+#define DK_Y 180
+#define DK_R 100
+#define DK_BAND 77        // rayon de la piste du repère, entre sillons et cadran
+// Un tour de disque = une mesure (16 pas) : le cadran montre les 4 temps, le 1 en rose.
+float dkAngle = -PI / 2;  // angle du repère blanc (en haut = début de la mesure)
 int dkShownX = -100, dkShownY = -100;
 static void drawDiscMark() {
   int mx = DK_X + (int)(cosf(dkAngle) * DK_BAND), my = DK_Y + (int)(sinf(dkAngle) * DK_BAND);
@@ -953,12 +974,23 @@ static void drawDiscMark() {
   gfx->fillCircle(mx, my, 7, hex(scratchOn ? 0xfacc15 : 0xffffff));
   dkShownX = mx; dkShownY = my;
 }
+static void drawDial() {
+  for (int c = 0; c < COLS; c++) {
+    float a = -PI / 2 + 2 * PI * c / COLS, ca = cosf(a), sa = sinf(a);
+    bool beat = c % 4 == 0;
+    int r0 = beat ? DK_R - 11 : DK_R - 7, r1 = DK_R - 3;
+    uint32_t col = c == 0 ? 0xec4899 : beat ? 0xffffff : 0x71717a;
+    for (int w = -1; w <= (beat ? 1 : 0); w++)   // traits épais pour les temps
+      gfx->drawLine(DK_X + ca * r0 - sa * w, DK_Y + sa * r0 + ca * w, DK_X + ca * r1 - sa * w, DK_Y + sa * r1 + ca * w, hex(col));
+  }
+}
 static void drawDisc() {
   gfx->fillCircle(DK_X, DK_Y, DK_R, hex(0x3f3f46));
   gfx->fillCircle(DK_X, DK_Y, DK_R - 3, hex(0x18181b));
-  for (int r = 40; r < 86; r += 6) gfx->drawCircle(DK_X, DK_Y, r, hex(0x27272a));   // sillons
-  gfx->fillCircle(DK_X, DK_Y, 34, hex(scratchOn ? 0xfacc15 : 0xec4899));            // étiquette
+  for (int r = 36; r < 72; r += 6) gfx->drawCircle(DK_X, DK_Y, r, hex(0x27272a));   // sillons
+  gfx->fillCircle(DK_X, DK_Y, 30, hex(scratchOn ? 0xfacc15 : 0xec4899));            // étiquette
   gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  drawDial();
   dkShownX = dkShownY = -100;
   drawDiscMark();
 }
@@ -967,7 +999,7 @@ static void discDown(int x, int y) {
   dkTouchA = atan2f(y - DK_Y, x - DK_X);
   dkTouchUs = micros(); dkLastMoveMs = millis();
   scratchRate = 0; scratchOn = true;
-  gfx->fillCircle(DK_X, DK_Y, 34, hex(0xfacc15)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  gfx->fillCircle(DK_X, DK_Y, 30, hex(0xfacc15)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
   dkShownX = dkShownY = -100; drawDiscMark();
 }
 static void discMove(int x, int y) {
@@ -979,16 +1011,15 @@ static void discMove(int x, int y) {
   if (dt < 0.004f) return;
   int dx = x - DK_X, dy = y - DK_Y;
   if (dx * dx + dy * dy > 26 * 26) {   // trop près du centre, l'angle ne veut rien dire
-    // un tour de disque = 1,8 s de son, comme un 33 tours
-    scratchRate = constrain(d / (2 * PI) / dt * 1.8f, -4.0f, 4.0f);
-    dkAngle += d;
-    drawDiscMark();
+    // un tour de disque = une mesure
+    scratchRate = constrain(d / (2 * PI) / dt * (240.0f / bpm), -4.0f, 4.0f);
+    if (!playing) { dkAngle += d; drawDiscMark(); }   // en lecture, le repère suit la position réelle
   }
   dkTouchA = a; dkTouchUs = us; dkLastMoveMs = millis();
 }
 static void discUp() {
   scratchOn = false; scratchRate = 0;
-  gfx->fillCircle(DK_X, DK_Y, 34, hex(0xec4899)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
+  gfx->fillCircle(DK_X, DK_Y, 30, hex(0xec4899)); gfx->fillCircle(DK_X, DK_Y, 4, hex(0x18181b));
   dkShownX = dkShownY = -100; drawDiscMark();
 }
 static void drawMixPads() { for (int k = 0; k < PER_PAGE; k++) drawMixPad(k); }
@@ -1013,6 +1044,7 @@ static void drawMixer() {
   drawMixPads();
   drawMixProgress(-1, playStep);
   for (int r = 0; r < ROWS; r++) drawMixNote(r, false);
+  drawMixKits();
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
   blitC(E_WAVE_BIG, 34, MW_Y + 30, BG);
@@ -1072,13 +1104,12 @@ static void mixerTick(uint32_t now) {
     if (noteHitUntil[r] && now > noteHitUntil[r]) { noteHitUntil[r] = 0; drawMixNote(r, false); }
   // le disque tourne avec la musique ; doigt immobile = disque arrêté
   static uint32_t lastSpin = 0;
-  if (scratchOn) {
-    if (now - dkLastMoveMs > 40) scratchRate = 0;
-  } else if (playing && now - lastSpin >= 30) {
-    dkAngle += 2 * PI * (now - lastSpin) / 1800.0f;
+  if (scratchOn && now - dkLastMoveMs > 40) scratchRate = 0;
+  if (playing && now - lastSpin >= 20) {   // le repère montre où en est le morceau dans la mesure
+    dkAngle = -PI / 2 + 2 * PI * discPos;
     drawDiscMark();
   }
-  if (now - lastSpin >= 30) lastSpin = now;
+  if (now - lastSpin >= 20) lastSpin = now;
   if (mixNope >= 0 && now > mixNopeUntil) { int k = mixNope % PER_PAGE; mixNope = -1; drawMixPad(k); }
   for (int i = 0; i < FX_COUNT; i++)
     if (padHitUntil[i] && now > padHitUntil[i]) { padHitUntil[i] = 0; drawMixFx(i, false); }
@@ -1262,6 +1293,11 @@ static Drag pressMixer(int x, int y) {
   if (y >= MP_Y && y < MP_Y + 2 * MP_H + MP_GAP) {
     int c = (x - MP_X) / (MP_W + MP_GAP), r = (y - MP_Y) / (MP_H + MP_GAP);
     if (c >= 0 && c < 4 && r < 2) tapMixPad(r * 4 + c);
+    return D_NONE;
+  }
+  if (y >= NT_Y && y < NT_Y + NT_H && x >= MK_X) {
+    int k = (x - MK_X) / (MK_W + MK_GAP);
+    if (k >= 0 && k < KIT_COUNT) { kit = k; markDirty(); drawMixKits(); queueSound(R_A4); }
     return D_NONE;
   }
   if (y >= NT_Y && y < NT_Y + NT_H && x < PR_X + PR_W) {
