@@ -70,14 +70,15 @@ bool expert = false;
 volatile uint32_t mixOn = 0, mixWant = 0;   // un bit par case de morceau
 volatile bool mixChanged = false;           // la tâche audio a appliqué un changement
 volatile bool mixerOpen = false;            // écran de mixage affiché : la grille se tait
-volatile bool chain = false;                         // « Enchaîner » : lancer une boucle arrête les autres
+volatile bool chain = false;
+volatile bool fadeMode = false;                      // « Fondu » : les boucles montent et descendent sur un tour                         // « Enchaîner » : lancer une boucle arrête les autres
 int mixPage = 0;
 // Disque de scratch : tant que le doigt est dessus, on rejoue les dernières secondes de son
 // à la vitesse du doigt (en avant, en arrière, arrêté). Le tempo continue en dessous.
 volatile bool scratchOn = false;
 volatile float scratchRate = 0;   // 1 = vitesse normale du disque
 volatile bool repeatOn = false;   // bouton Répéter tenu
-volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en fondu (Enchaîner)
+volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en train de descendre / monter (Fondu)
 #define HIST_N 65536              // ≈ 3 s de son gardé en mémoire
 float *hist;
 
@@ -202,7 +203,7 @@ static void audioTask(void *) {
         if (step == 0) {
           if (fadeOut) { mixOn &= ~fadeOut; fadeOut = 0; fadeIn = 0; mixChanged = true; }
           if (mixOn != mixWant) {
-            if (chain) {   // enchaîner en fondu : l'ancienne boucle s'éteint pendant que la nouvelle monte
+            if (fadeMode) {   // fondu : ce qui s'arrête baisse sur un tour pendant que ce qui démarre monte
               fadeOut = mixOn & ~mixWant; fadeIn = mixWant & ~mixOn;
               mixOn = mixWant | fadeOut;
             } else mixOn = mixWant;
@@ -739,17 +740,20 @@ static void drawSettings() {
 // ============================================================================
 // Barre du haut
 #define MX_GRID_X 6
-#define MX_GRID_W 112
-#define MX_PLAY_X 124
-#define MX_SLOW_X 202
-#define MX_BPM_X 248
-#define MX_FAST_X 300
-#define MX_PAGE_X 356
-#define MX_PAGE_W 44
-#define MX_REP_X 556
-#define MX_REP_W 112
-#define MX_CHAIN_X 674
-#define MX_CHAIN_W 120
+#define MX_GRID_W 52
+#define MX_PLAY_X 64
+#define MX_PLAY_W 64
+#define MX_SLOW_X 134
+#define MX_BPM_X 180
+#define MX_FAST_X 230
+#define MX_PAGE_X 280
+#define MX_PAGE_W 40
+#define MX_FADE_X 464
+#define MX_FADE_W 96
+#define MX_REP_X 566
+#define MX_REP_W 104
+#define MX_CHAIN_X 676
+#define MX_CHAIN_W 118
 // Pads de boucles : 2 rangées de 4
 #define MP_X 8
 #define MP_Y 64
@@ -795,17 +799,17 @@ static bool mixBlink = true;
 
 static void drawMixPlay() {
   bool on = playing;
-  button(MX_PLAY_X, BY, 70, BH, 16, on ? 0xdc2626 : 0x16a34a, on ? 0xef4444 : 0x22c55e);
-  int cx = MX_PLAY_X + 35, cy = BY + BH / 2;
+  button(MX_PLAY_X, BY, MX_PLAY_W, BH, 16, on ? 0xdc2626 : 0x16a34a, on ? 0xef4444 : 0x22c55e);
+  int cx = MX_PLAY_X + MX_PLAY_W / 2, cy = BY + BH / 2;
   if (on) gfx->fillRect(cx - 10, cy - 10, 20, 20, hex(TEXT));
   else gfx->fillTriangle(cx - 9, cy - 13, cx - 9, cy + 13, cx + 13, cy, hex(TEXT));
 }
 static void drawMixTempo() {
   button(MX_SLOW_X, BY, 44, BH, 16, BTN, LINE); blitC(E_TURTLE, MX_SLOW_X + 22, BY + BH / 2, BTN);
   button(MX_FAST_X, BY, 44, BH, 16, BTN, LINE); blitC(E_RABBIT, MX_FAST_X + 22, BY + BH / 2, BTN);
-  gfx->fillRect(MX_BPM_X, BY, 50, BH, hex(PANEL));
+  gfx->fillRect(MX_BPM_X, BY, 48, BH, hex(PANEL));
   char t[8]; snprintf(t, sizeof t, "%d", bpm);
-  drawNum(D24, t, MX_BPM_X + 25, BY + BH / 2, PANEL, TEXT);
+  drawNum(D24, t, MX_BPM_X + 24, BY + BH / 2, PANEL, TEXT);
 }
 static void drawMixPages() {
   for (int p = 0; p < PAGES; p++) {
@@ -822,6 +826,9 @@ static void drawMixPages() {
 static void drawMixRepeat() {
   bool on = repeatOn;
   labelButton(MX_REP_X, MX_REP_W, E_REPEAT, T_REPEAT, on ? 0xea580c : BTN, on ? 0xfdba74 : LINE);
+}
+static void drawMixFade() {
+  labelButton(MX_FADE_X, MX_FADE_W, E_FADE, T_FADE, fadeMode ? 0x0e7490 : BTN, fadeMode ? 0x22d3ee : LINE);
 }
 static void drawMixChain() {
   uint32_t fill = chain ? 0x0e7490 : BTN;
@@ -933,8 +940,8 @@ static void drawMixFilter() {
 static void drawMixer() {
   gfx->fillScreen(hex(BG));
   gfx->fillRect(0, 0, W, BAR_H, hex(PANEL));
-  labelButton(MX_GRID_X, MX_GRID_W, E_GRID, T_GRID, BTN, LINE);
-  drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixRepeat(); drawMixChain();
+  button(MX_GRID_X, BY, MX_GRID_W, BH, 16, BTN, LINE); blitC(E_GRID, MX_GRID_X + MX_GRID_W / 2, BY + BH / 2, BTN);
+  drawMixPlay(); drawMixTempo(); drawMixPages(); drawMixFade(); drawMixRepeat(); drawMixChain();
   drawMixPads();
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
@@ -1154,7 +1161,7 @@ static Drag pressMain(int x, int y) {
 static Drag pressMixer(int x, int y) {
   if (y < BAR_H) {
     if (x < MX_GRID_X + MX_GRID_W) closeMixer();
-    else if (x >= MX_PLAY_X && x < MX_PLAY_X + 70) {
+    else if (x >= MX_PLAY_X && x < MX_PLAY_X + MX_PLAY_W) {
       if (!playing) mixOn = mixWant;
       playing = !playing; drawMixPlay(); drawMixPads();
     } else if (x >= MX_SLOW_X && x < MX_SLOW_X + 46) { setBpm(bpm - BPM_STEP); drawMixTempo(); }
@@ -1162,7 +1169,8 @@ static Drag pressMixer(int x, int y) {
     else if (x >= MX_PAGE_X && x < MX_PAGE_X + PAGES * (MX_PAGE_W + 6)) {
       int p = (x - MX_PAGE_X) / (MX_PAGE_W + 6);
       if (p != mixPage) { mixPage = p; drawMixPages(); drawMixPads(); }
-    } else if (x >= MX_REP_X && x < MX_REP_X + MX_REP_W) {   // tenu = la croche se répète
+    } else if (x >= MX_FADE_X && x < MX_FADE_X + MX_FADE_W) { fadeMode = !fadeMode; drawMixFade(); }
+    else if (x >= MX_REP_X && x < MX_REP_X + MX_REP_W) {   // tenu = la croche se répète
       repeatOn = true; drawMixRepeat();
       return D_REPEAT;
     } else if (x >= MX_CHAIN_X) { chain = !chain; drawMixChain(); }
