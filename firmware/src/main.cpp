@@ -697,6 +697,7 @@ static void drawSettings() {
 
 static int mpX(int k) { return MP_X + (k % 4) * (MP_W + MP_GAP); }
 static int mpY(int k) { return MP_Y + (k / 4) * (MP_H + MP_GAP); }
+static void drawMixProgress(int k, int from, int to);
 static int mixNope = -1; static uint32_t mixNopeUntil = 0;
 static bool mixBlink = true;
 
@@ -730,6 +731,20 @@ static void drawMixChain() {
   uint32_t fill = chain ? 0x0e7490 : BTN;
   labelButton(MX_CHAIN_X, MX_CHAIN_W, E_CHAIN, T_CHAIN, fill, chain ? 0x22d3ee : LINE);
 }
+// Avancée du tour sous la vignette : seuls les segments qui changent sont redessinés.
+static void drawMixProgress(int k, int from, int to) {
+  int sl = mixPage * PER_PAGE + k, x = mpX(k), y = mpY(k);
+  if (!songs[sl].used) return;
+  bool lit = ((mixOn >> sl) & 1) && ((mixWant >> sl) & 1);
+  uint32_t fill = lit ? PURPLE : BTN;
+  int seg = (MP_W - 24) / COLS;
+  for (int c = 0; c < COLS; c++) {
+    if (from >= 0 && c != from && c != to) continue;
+    bool cur = lit && playing && c == to;
+    gfx->fillRect(x + 12 + c * seg, y + MP_H - 18, seg - 2, 6,
+                  hex(cur ? 0xffffff : mix32(0xffffff, fill, lit ? 0.3f : 0.12f)));
+  }
+}
 // Pad d'une boucle : animal, vignette, et l'avancée du tour quand elle joue.
 static void drawMixPad(int k) {
   int sl = mixPage * PER_PAGE + k, x = mpX(k), y = mpY(k);
@@ -747,13 +762,7 @@ static void drawMixPad(int k) {
   button(x, y, MP_W, MP_H, 18, fill, border, 4);
   blitC(*E_ANIMALS[sl], x + 32, y + (MP_H - 24) / 2 + 2, fill);
   drawThumb(x + 60, y + 12, MP_W - 72, MP_H - 42, &so, lit ? 1 : 0.6f);
-  // avancée du tour
-  int seg = (MP_W - 24) / COLS;
-  for (int c = 0; c < COLS; c++) {
-    bool cur = lit && playing && c == playStep;
-    gfx->fillRect(x + 12 + c * seg, y + MP_H - 18, seg - 2, 6,
-                  hex(cur ? 0xffffff : mix32(0xffffff, fill, lit ? 0.3f : 0.12f)));
-  }
+  drawMixProgress(k, -1, playStep);
 }
 static void drawMixPads() { for (int k = 0; k < PER_PAGE; k++) drawMixPad(k); }
 static void drawMixFx(int i, bool hit) {
@@ -806,14 +815,29 @@ static void tapMixPad(int k) {
 }
 // Appelé à chaque tour de loop() quand la table est affichée.
 static void mixerTick(uint32_t now) {
-  static int shown = -2;
-  bool redraw = mixChanged;
-  mixChanged = false;
+  static int shown = -1;
+  if (mixChanged) { mixChanged = false; drawMixPads(); drawMixPages(); shown = playStep; }
+  // clignotement : seulement les pads en attente
   bool b = (now / 250) % 2 == 0;
-  if (b != mixBlink) { mixBlink = b; if (mixOn != mixWant) redraw = true; }
-  if (playStep != shown) { shown = playStep; if (mixOn) redraw = true; }
-  if (mixNope >= 0 && now > mixNopeUntil) { mixNope = -1; redraw = true; }
-  if (redraw) { drawMixPads(); if (mixChanged) drawMixPages(); }
+  if (b != mixBlink) {
+    mixBlink = b;
+    uint32_t pend = mixOn ^ mixWant;
+    for (int k = 0; k < PER_PAGE; k++) {
+      int sl = mixPage * PER_PAGE + k;
+      if (!((pend >> sl) & 1)) continue;
+      // seulement le bord : redessiner tout le pad le ferait clignoter
+      uint32_t fill = BTN, c = mixBlink ? 0xfacc15 : fill;
+      for (int i = 0; i < 4; i++) gfx->drawRoundRect(mpX(k) + i, mpY(k) + i, MP_W - 2 * i, MP_H - 2 * i, 18 - i, hex(c));
+    }
+  }
+  // curseur : seulement les deux segments qui changent, sur les pads qui jouent
+  int st = playStep;
+  if (st != shown) {
+    for (int k = 0; k < PER_PAGE; k++)
+      if ((mixOn >> (mixPage * PER_PAGE + k)) & 1) drawMixProgress(k, shown < 0 ? 0 : shown, st);
+    shown = st;
+  }
+  if (mixNope >= 0 && now > mixNopeUntil) { int k = mixNope % PER_PAGE; mixNope = -1; drawMixPad(k); }
   for (int i = 0; i < FX_COUNT; i++)
     if (padHitUntil[i] && now > padHitUntil[i]) { padHitUntil[i] = 0; drawMixFx(i, false); }
 }
