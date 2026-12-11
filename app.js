@@ -96,7 +96,11 @@ async function startAudio() {
   master.connect(lowpass).connect(comp).connect(ctx.destination);
   applyFilter(true);
   bank = await Bank.load(audioLight ? 22050 : 44100);
+  // table de mixage du mode expert (moteur AudioWorklet) ; sans lui, le bouton 🎛️ reste caché
+  try { mixerOK = await Mixer.init(ctx, bank, audioLight); } catch (e) { console.warn(e); mixerOK = false; }
+  applySettings();
 }
+let mixerOK = false;
 function applyVolume() {
   if (master) master.gain.value = (settings.volume / 100) * 0.9;
 }
@@ -158,19 +162,8 @@ function stepDur() { return 60 / state.bpm / 4; }
 
 function tick() {
   while (nextTime < ctx.currentTime + 0.12) {
-    if (step === 0) startPendingLayers();
     for (let r = 0; r < ROWS.length; r++) {
       if (state.grid[r][step]) playBuffer(rowBuffer(r), nextTime, ROWS[r].gain);
-    }
-    // mode expert : les autres boucles jouent en même temps, au même tempo
-    if (settings.expert) {
-      for (const L of layers) {
-        const song = L.on && songs[L.slot];
-        if (!song) continue;
-        for (let r = 0; r < ROWS.length; r++) {
-          if (song.grid[r][step]) playBuffer(rowBuffer(r, song.kit), nextTime, ROWS[r].gain * 0.8);
-        }
-      }
     }
     visQueue.push({ step, time: nextTime });
     nextTime += stepDur();
@@ -183,8 +176,6 @@ function start() {
   ctx.resume();
   playing = true;
   step = 0;
-  layers.forEach((L) => (L.on = L.want));
-  renderLayers();
   nextTime = ctx.currentTime + 0.06;
   tick();
   timer = setInterval(tick, 25);
@@ -226,7 +217,7 @@ const els = {
   songsPanel: $('songsPanel'), songsTitle: $('songsTitle'), songsClose: $('songsClose'), slots: $('slots'), pages: $('pages'),
   confirm: $('confirm'), confirmText: $('confirmText'), confirmThumbs: $('confirmThumbs'),
   confirmFrom: $('confirmFrom'), confirmTo: $('confirmTo'), confirmYes: $('confirmYes'), confirmNo: $('confirmNo'),
-  layers: $('layers'),
+  mixBtn: $('mixBtn'),
   settingsBtn: $('settingsBtn'), settingsPanel: $('settingsPanel'), settingsClose: $('settingsClose'),
   volume: $('volume'), lightInfo: $('lightInfo'), lightRestart: $('lightRestart'), songCount: $('songCount'),
   fullscreen: $('fullscreen'), quit: $('quit'),
@@ -321,7 +312,8 @@ function setKit(k) {
 }
 
 function buildFx() {
-  Bank.EFFECTS.forEach((fx, i) => {
+  // la grille garde ses 8 effets ; les autres sont seulement sur la table de mixage
+  Bank.EFFECTS.filter((fx) => !fx.mixerOnly).forEach((fx, i) => {
     const b = document.createElement('button');
     b.className = 'pad';
     b.style.setProperty('--c', fx.color);
@@ -401,9 +393,8 @@ const PER_PAGE = 8;
 const PAGE_COLORS = ['#ff3b6b', '#ffd23f', '#4ade80', '#38bdf8'];
 const PAGES = SLOT_ANIMALS.length / PER_PAGE;
 let songs = Array(SLOT_ANIMALS.length).fill(null);
-let songMode = 'save'; // 'save' | 'open' | 'layer'
+let songMode = 'save'; // 'save' | 'open'
 let songPage = 0;
-let layerTarget = -1;
 let currentSlot = -1;
 const slotEls = [];
 const pageEls = [];
@@ -424,6 +415,7 @@ function loadSongs() {
   } catch (e) { /* pas grave */ }
 }
 function storeSongs() {
+  Mixer.pushSongs();
   try { localStorage.setItem(SONGS_KEY, JSON.stringify(songs)); return true; } catch (e) { return false; }
 }
 const sameGrid = (a, b) => a.grid.every((row, r) => row.every((v, c) => v === b.grid[r][c]));
@@ -471,7 +463,6 @@ function renderSlots() {
   els.songsTitle.textContent = {
     save: '💾 Enregistrer ma boucle',
     open: '📂 Charger une boucle',
-    layer: '⭐ Ajouter une boucle',
   }[songMode];
   els.songsPanel.style.setProperty('--page', PAGE_COLORS[songPage]);
   pageEls.forEach((b, p) => {
@@ -522,10 +513,9 @@ async function tapSlot(i) {
     if (!storeSongs()) { nope(i); return; }
     currentSlot = i;
     renderSlots();
-    renderLayers();
     if (ctx && bank) playBuffer(bank.fx.boing, 0, 0.5);
     flashSlot(i, '✅', closeSongs);
-  } else if (songMode === 'open') {
+  } else {
     if (!songs[i]) { nope(i); return; }
     if (unsaved()) {
       const ok = await askConfirm({
@@ -544,16 +534,11 @@ async function tapSlot(i) {
     currentSlot = i;
     renderSlots();
     flashSlot(i, '🎵', closeSongs);
-  } else {
-    if (!songs[i]) { nope(i); return; }
-    setLayer(layerTarget, i);
-    flashSlot(i, '⭐', closeSongs);
   }
 }
 
-function openSongs(mode, layer = -1) {
+function openSongs(mode) {
   songMode = mode;
-  layerTarget = layer;
   if (currentSlot >= 0) songPage = Math.floor(currentSlot / PER_PAGE);
   else if (mode === 'save') {
     const free = songs.findIndex((x) => !x);
@@ -613,87 +598,12 @@ function importSongs(file) {
       incoming.forEach((s, i) => { if (s) songs[i] = s; });
       storeSongs();
       renderSlots();
-      renderLayers();
       els.ioMsg.textContent = `${n} morceau${n > 1 ? 'x' : ''} chargé${n > 1 ? 's' : ''}.`;
     } catch (e) {
       els.ioMsg.textContent = 'Ce fichier ne contient pas de morceaux MusicPad.';
     }
   };
   reader.readAsText(file);
-}
-
-// ---------- mode expert : plusieurs boucles en même temps ----------
-// 4 cases « boucles en plus » sous la barre du haut. Chacune reprend un morceau enregistré
-// et le joue par-dessus la grille, avec son propre son (Robot, Disco…) mais au tempo commun.
-// Comme sur un Launchpad, une boucle allumée pendant la lecture démarre au début du tour suivant.
-const LAYERS_KEY = 'musicpad.layers.v1';
-const layers = Array.from({ length: 4 }, () => ({ slot: -1, on: false, want: false }));
-const layerEls = [];
-
-function loadLayers() {
-  try {
-    const d = JSON.parse(localStorage.getItem(LAYERS_KEY));
-    if (Array.isArray(d)) d.slice(0, layers.length).forEach((x, i) => {
-      if (x && x.slot >= 0 && x.slot < SLOT_ANIMALS.length) {
-        layers[i].slot = x.slot;
-        layers[i].on = layers[i].want = !!x.on;
-      }
-    });
-  } catch (e) { /* pas grave */ }
-}
-function storeLayers() {
-  try {
-    localStorage.setItem(LAYERS_KEY, JSON.stringify(layers.map((L) => ({ slot: L.slot, on: L.want }))));
-  } catch (e) { /* pas grave */ }
-}
-function buildLayers() {
-  layers.forEach((L, i) => {
-    const b = document.createElement('div');
-    b.className = 'layer';
-    b.innerHTML = '<button class="layer-main"><span class="e"></span><canvas></canvas></button>' +
-      '<button class="layer-x" aria-label="Retirer cette boucle">✖</button>';
-    b.querySelector('.layer-main').addEventListener('click', () => tapLayer(i));
-    b.querySelector('.layer-x').addEventListener('click', () => setLayer(i, -1));
-    els.layers.appendChild(b);
-    layerEls.push(b);
-  });
-  renderLayers();
-}
-function renderLayers() {
-  layers.forEach((L, i) => {
-    const b = layerEls[i];
-    if (!b) return;
-    const song = songs[L.slot];
-    if (L.slot >= 0 && !song) L.slot = -1; // le morceau a disparu
-    b.classList.toggle('empty', L.slot < 0);
-    b.classList.toggle('on', L.slot >= 0 && L.on && L.want);
-    b.classList.toggle('pending', L.slot >= 0 && L.on !== L.want);
-    b.querySelector('.e').textContent = L.slot >= 0 ? SLOT_ANIMALS[L.slot] : '➕';
-    b.querySelector('.layer-main').setAttribute('aria-label',
-      L.slot < 0 ? 'Ajouter une boucle' : (L.want ? 'Arrêter ' : 'Jouer ') + SLOT_ANIMALS[L.slot]);
-    drawThumb(b.querySelector('canvas'), song);
-  });
-}
-function tapLayer(i) {
-  const L = layers[i];
-  if (L.slot < 0) { openSongs('layer', i); return; }
-  L.want = !L.want;
-  if (!playing) L.on = L.want;
-  storeLayers();
-  renderLayers();
-}
-function setLayer(i, slot) {
-  const L = layers[i];
-  L.slot = slot;
-  L.want = slot >= 0;
-  if (!playing || slot < 0) L.on = L.want;
-  storeLayers();
-  renderLayers();
-}
-function startPendingLayers() {
-  let changed = false;
-  for (const L of layers) if (L.on !== L.want) { L.on = L.want; changed = true; }
-  if (changed) renderLayers();
 }
 
 // ---------- ⚙️ paramètres ----------
@@ -725,8 +635,11 @@ function setSetting(key, val) {
 function applySettings() {
   document.body.classList.toggle('light', isLight());
   document.body.classList.toggle('expert', settings.expert);
+  els.mixBtn.hidden = !(settings.expert && mixerOK);
+  if (!settings.expert && Mixer.isOpen()) Mixer.close();
   els.footer.hidden = !settings.fx;
   applyVolume();
+  Mixer.setVolume(settings.volume);
 }
 
 // ---------- plein écran ----------
@@ -776,6 +689,10 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') answerConfirm(false);
     return;
   }
+  if (Mixer.isOpen() && !songsOpen() && !settingsOpen()) {
+    if (e.key === ' ' && !e.repeat) { e.preventDefault(); Mixer.togglePlay(); }
+    return;
+  }
   if (songsOpen() || settingsOpen()) {
     if (e.key === 'Escape') { closeSongs(); closeSettings(); }
     return;
@@ -821,11 +738,10 @@ async function begin() {
 loadSettings();
 restore();
 loadSongs();
-loadLayers();
 applySettings();
 buildGrid();
 buildSlots();
-buildLayers();
+Mixer.build();
 buildKits();
 buildFx();
 moveCursor(0, 0);
@@ -847,7 +763,8 @@ els.settingsPanel.addEventListener('click', (e) => {
   const b = e.target.closest('[data-set]');
   if (b) setSetting(b.dataset.set, b.dataset.val);
 });
-els.volume.addEventListener('input', () => { settings.volume = +els.volume.value; applyVolume(); });
+els.volume.addEventListener('input', () => { settings.volume = +els.volume.value; applyVolume(); Mixer.setVolume(settings.volume); });
+els.mixBtn.addEventListener('click', () => Mixer.open());
 els.volume.addEventListener('change', storeSettings);
 els.lightRestart.addEventListener('click', () => location.reload());
 // dans un navigateur normal on ne peut pas fermer l'onglet : le bouton n'apparaît que dans la fenêtre-app
@@ -866,7 +783,7 @@ els.importFile.addEventListener('change', () => {
   els.importFile.value = '';
 });
 els.filter.addEventListener('input', () => applyFilter(false));
-document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (playing) stop(); Mixer.stopAll(); } });
 
 // Hors ligne sur le site web (GitHub Pages) : pas utile en ouvrant le fichier depuis le disque.
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

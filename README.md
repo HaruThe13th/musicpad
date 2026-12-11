@@ -44,20 +44,24 @@ Attention : effacer les données du navigateur efface aussi les morceaux qui n'o
 ## ⚙️ Paramètres
 
 - **🪶 Version légère** (Auto / Oui / Non) : pour un petit ordinateur. Plus de lumières ni d'animations, sons fabriqués à 22 kHz (deux fois moins de calcul et de mémoire), moins de sons en même temps (14 au lieu de 40). « Auto » la choisit sur les machines à 2 cœurs ou moins. Le changement de son s'applique au démarrage suivant. On peut aussi la forcer en ajoutant `?leger=1` à l'adresse.
-- **⭐ Mode expert** : jouer plusieurs boucles en même temps (voir plus bas).
+- **⭐ Mode expert** : ajoute la table de mixage 🎛️ (voir plus bas).
 - **🎆 Pads d'effets** : afficher ou cacher la barre du bas (plus de place pour la grille).
 - **🔊 Volume** général.
 
 Les réglages sont retenus d'une fois sur l'autre.
 
-## ⭐ Mode expert : plusieurs boucles en même temps
+## 🎛️ Mode expert : la table de mixage
 
-Une fois activé dans ⚙️, quatre cases ⭐ apparaissent sous la barre du haut.
+La même que sur la carte MusicPad. Une fois le mode expert activé dans ⚙️, le bouton **🎛️** apparaît juste à droite de ▶ ; **🎹** au même endroit ramène à la grille. Sur la table, la grille se tait et ce sont les morceaux enregistrés qui jouent, tous dans l'ambiance choisie et à la vitesse commune.
 
-- Touche **➕** puis choisis un morceau enregistré : il joue en même temps que la grille, avec son propre son (Robot, Disco, Espace) mais à la vitesse commune.
-- Touche une boucle pour l'**allumer ou l'éteindre**. Pendant la lecture, elle clignote et démarre (ou s'arrête) au début du tour suivant, pour rester en rythme, comme sur un Launchpad.
-- **✖** retire la boucle de sa case (le morceau reste enregistré).
-- La grille reste la boucle qu'on modifie ; les cases ⭐ sont des morceaux déjà enregistrés.
+- **Les 8 cases** d'une page (4 pages, comme les morceaux) : touche une boucle pour la lancer ou l'arrêter. Elle clignote en jaune et part au début de la mesure suivante, pour rester en rythme. Lancer une boucle à l'arrêt démarre la lecture.
+- **➡️ Enchaîner** : la boucle touchée remplace les autres d'un coup, au début de la mesure (pour un drop). **🎚️ Fondu** : la boucle qui arrive monte pendant que l'autre baisse, sur une mesure.
+- **🔁 Répéter** (tant qu'on appuie) : les deux derniers pas tournent en boucle, le tempo continue dessous.
+- **Le disque** : un tour = une mesure, le trait rose est le début de la mesure. Pose le doigt pour tenir le morceau, tourne-le en arrière pour rembobiner, en avant pour avancer : en le lâchant, le morceau repart de là où le disque l'a laissé.
+- **Les sons** de la grille (🎹 🎸 👏 ✨ 🥁) à jouer à la main, les **ambiances** 🤖 🪩 🚀, et **11 bruitages** (Corne 📯, Pièce 🪙 et Foule 🙌 en plus des 8 de la grille).
+- **🌊 Filtre DJ** : au milieu, son normal ; à gauche il étouffe (passe-bas), à droite il retire les basses (passe-haut). **🏔️ Écho** calé sur le tempo. **A ⇄ B** : crossfader entre les deux colonnes de gauche (A) et les deux de droite (B).
+
+Le son de la table est calculé par un AudioWorklet, avec le même moteur que la carte (`mixer.js`, recopié de `firmware/src/main.cpp`). Un navigateur sans AudioWorklet n'affiche pas le bouton 🎛️.
 
 ## Clavier
 

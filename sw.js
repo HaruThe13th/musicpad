@@ -1,8 +1,8 @@
 // Garde MusicPad en mémoire dans le navigateur : après une première visite
 // du site GitHub Pages, l'appli marche même sans connexion.
 // (Ne sert pas quand on ouvre index.html directement depuis le disque.)
-const CACHE = 'musicpad-v3';
-const FILES = ['./', './index.html', './style.css', './app.js', './sounds.js'];
+const CACHE = 'musicpad-v4';
+const FILES = ['./', './index.html', './style.css', './app.js', './sounds.js', './mixer.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

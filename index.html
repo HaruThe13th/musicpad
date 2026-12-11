@@ -17,6 +17,7 @@
 
   <header class="bar">
     <button id="play" class="btn play" aria-label="Jouer ou arrêter" title="Jouer / Arrêter (Espace)">▶</button>
+    <button id="mixBtn" class="btn small mix-btn" aria-label="Table de mixage" title="Table de mixage" hidden>🎛️</button>
     <div id="kits" class="kits" role="radiogroup" aria-label="Sons"></div>
     <div class="tempo" aria-label="Vitesse">
       <button id="slower" class="btn small" aria-label="Plus lent" title="Plus lent">🐢</button>
@@ -36,11 +37,6 @@
     <button id="quit" class="btn small" aria-label="Quitter" title="Quitter (appuie deux fois)" hidden>🚪</button>
   </header>
 
-  <div class="bar layers-bar" aria-label="Boucles en plus">
-    <span class="layers-title" title="Mode expert : ces boucles jouent en même temps que la grille">⭐</span>
-    <div id="layers" class="layers"></div>
-  </div>
-
   <main>
     <div id="grid" class="grid"></div>
   </main>
@@ -52,6 +48,47 @@
       <input id="filter" type="range" min="0" max="100" value="100" aria-label="Filtre">
     </label>
   </footer>
+
+  <!-- table de mixage (mode expert), comme sur la carte -->
+  <section id="mixer" class="mixer" hidden aria-label="Table de mixage">
+    <header class="bar mx-bar">
+      <button id="mxPlay" class="btn play" aria-label="Jouer ou arrêter" title="Jouer / Arrêter (Espace)">▶</button>
+      <button id="mxGrid" class="btn small" aria-label="Revenir à la grille" title="Revenir à la grille">🎹</button>
+      <div class="tempo" aria-label="Vitesse">
+        <button id="mxSlower" class="btn small" aria-label="Plus lent">🐢</button>
+        <output id="mxBpm">120</output>
+        <button id="mxFaster" class="btn small" aria-label="Plus rapide">🐇</button>
+      </div>
+      <div id="mxPages" class="mx-pages" role="tablist" aria-label="Pages"></div>
+      <div class="spacer"></div>
+      <button id="mxFade" class="btn small mx-toggle" title="Fondu : la boucle qui arrive monte pendant que l'autre baisse">🎚️ <span>Fondu</span></button>
+      <button id="mxRepeat" class="btn small mx-toggle" title="Répéter : tant qu'on appuie, les deux derniers pas tournent en boucle">🔁 <span>Répéter</span></button>
+      <button id="mxChain" class="btn small mx-toggle" title="Enchaîner : la boucle touchée remplace les autres au début de la mesure">➡️ <span>Enchaîner</span></button>
+    </header>
+    <div class="mx-main">
+      <div class="mx-left">
+        <div id="mxProgress" class="mx-progress" aria-hidden="true"></div>
+        <div id="mxPads" class="mx-pads"></div>
+        <div id="mxNotes" class="mx-notes"></div>
+      </div>
+      <div class="mx-right">
+        <canvas id="mxDisc" class="mx-disc" aria-label="Disque : tourne-le pour scratcher"></canvas>
+        <div id="mxKits" class="mx-kits" role="radiogroup" aria-label="Ambiance"></div>
+      </div>
+    </div>
+    <div id="mxFx" class="mx-fx-row"></div>
+    <div class="mx-faders">
+      <label class="mx-fader" title="Filtre : à gauche étouffé, à droite sans basses">
+        <span class="fi">🌊</span><input id="mxFilt" type="range" min="-100" max="100" value="0" aria-label="Filtre">
+      </label>
+      <label class="mx-fader" title="Écho">
+        <span class="fi">🏔️</span><input id="mxEcho" type="range" min="0" max="100" value="0" aria-label="Écho">
+      </label>
+      <label class="mx-fader xf" title="Crossfader : côté A ou côté B">
+        <b class="xa">A</b><input id="mxXfade" type="range" min="0" max="100" value="50" aria-label="Crossfader"><b class="xb">B</b>
+      </label>
+    </div>
+  </section>
 
   <div id="songsPanel" class="overlay panel hidden" role="dialog" aria-label="Mes morceaux">
     <div class="panel-box">
@@ -106,7 +143,7 @@
 
       <div class="set-row">
         <div class="set-label"><b>⭐ Mode expert</b>
-          <small>Jouer plusieurs boucles en même temps : 4 cases ⭐ apparaissent sous la barre du haut. Touche ➕ pour ajouter une boucle enregistrée, touche-la pour l'allumer ou l'éteindre.</small>
+          <small>Ajoute le bouton 🎛️ à côté de ▶ : une table de mixage pour lancer et enchaîner les boucles enregistrées, scratcher sur le disque et jouer avec le filtre, l'écho et le crossfader.</small>
         </div>
         <div class="choice" role="radiogroup">
           <button role="radio" data-set="expert" data-val="false">Non</button>
@@ -132,6 +169,7 @@
   </div>
 
   <script src="sounds.js"></script>
+  <script src="mixer.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

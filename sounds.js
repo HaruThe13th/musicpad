@@ -313,6 +313,68 @@ const Bank = (() => {
       o.start(0);
       lfo.start(0);
     } },
+    // ---- seulement sur la table de mixage (mode expert), comme sur la carte ----
+    { id: 'corne', label: 'Corne', emoji: '📯', color: '#f59e0b', dur: 1.0, mixerOnly: true, build(c, out) {
+      // corne de DJ : trois coups, cuivre désaccordé et saturé
+      const lp = filt(c, 'lowpass', 2600, 2);
+      const sat = c.createWaveShaper();
+      const curve = new Float32Array(1024);
+      for (let i = 0; i < 1024; i++) curve[i] = Math.tanh(((i / 1023) * 2 - 1) * 1.5 * 4);
+      sat.curve = curve;
+      const g = gain(c, 0);
+      [[0, 0.12], [0.16, 0.12], [0.32, 0.6]].forEach(([t0, d]) => {
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(1, t0 + 0.01);
+        g.gain.setValueAtTime(1, t0 + d - 0.04);
+        g.gain.linearRampToValueAtTime(0, t0 + d);
+      });
+      [[466, 1], [470, 1], [233, 0.7]].forEach(([f, v]) => {
+        const o = osc(c, 'sawtooth', f * 0.94);
+        o.frequency.setValueAtTime(f * 0.94, 0);
+        o.frequency.setValueAtTime(f, 0.02);       // l'attaque monte un peu, comme une vraie corne
+        o.connect(gain(c, v * 0.25)).connect(lp);
+        o.start(0);
+      });
+      lp.connect(sat).connect(g).connect(out);
+    } },
+    { id: 'piece', label: 'Pièce', emoji: '🪙', color: '#fde047', dur: 0.6, mixerOnly: true, build(c, out) {
+      // pièce de jeu vidéo : deux notes carrées, la seconde s'éteint
+      const o = osc(c, 'square', 988);
+      o.frequency.setValueAtTime(1319, 0.08);
+      const g = gain(c, 0.8);
+      g.gain.setValueAtTime(0.8, 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0008, 0.58);
+      o.connect(g).connect(out);
+      o.start(0);
+    } },
+    { id: 'foule', label: 'Foule', emoji: '🙌', color: '#fb7185', dur: 2.4, mixerOnly: true, build(c, out) {
+      // foule qui applaudit et crie : souffle filtré qui gonfle, avec des claquements au hasard
+      const n = noise(c, 2.4);
+      const mix = gain(c);
+      n.connect(filt(c, 'bandpass', 900, 0.8)).connect(mix);
+      n.connect(filt(c, 'bandpass', 2200, 1.2)).connect(gain(c, 0.6)).connect(mix);
+      const len = Math.ceil(c.sampleRate * 2.4);
+      const b = c.createBuffer(1, len, c.sampleRate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (Math.random() > 0.93 ? 3 : 0.3);
+      const claps = c.createBufferSource();
+      claps.buffer = b;
+      claps.connect(filt(c, 'lowpass', 6000, 0)).connect(gain(c, 0.3)).connect(mix);
+      const wob = gain(c, 0.75);
+      [[3.1, 0.15], [7.3, 0.1]].forEach(([f, v]) => {
+        const l = osc(c, 'sine', f);
+        l.connect(gain(c, v)).connect(wob.gain);
+        l.start(0);
+      });
+      const g = gain(c, 0);
+      g.gain.setValueAtTime(0, 0);
+      g.gain.linearRampToValueAtTime(1, 0.35);
+      g.gain.setValueAtTime(1, 1.6);
+      g.gain.exponentialRampToValueAtTime(0.001, 2.4);
+      mix.connect(wob).connect(g).connect(out);
+      n.start(0);
+      claps.start(0);
+    } },
   ];
 
   const NOTES = ['A4', 'G4', 'E4', 'D4', 'C4'];
