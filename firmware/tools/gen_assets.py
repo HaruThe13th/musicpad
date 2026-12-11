@@ -35,6 +35,9 @@ EMOJIS = [
     ("E_SAVE_T", "💾", 30), ("E_LOAD_T", "📂", 30), ("E_GEAR_T", "⚙️", 30), ("E_CLOSE", "✖️", 30),
     ("E_OK_BIG", "✅", 64), ("E_NOTE_BIG", "🎵", 64), ("E_OK", "✅", 24), ("E_NO", "❌", 24),
     ("E_LOAD_S", "📂", 24), ("E_FX_SET", "🎆", 24), ("E_VOLUME", "🔊", 24),
+    # mode expert
+    ("E_STAR", "⭐", 30), ("E_STAR_T", "⭐", 30), ("E_STAR_BIG", "⭐", 64), ("E_STAR_S", "⭐", 24),
+    ("E_PLUS", "➕", 28), ("E_X_SMALL", "✖️", 14),
 ]
 ANIMALS = "🐱 🐶 🦊 🐸 🐼 🦁 🐙 🦄 🐰 🐻 🐨 🐯 🐮 🐷 🐵 🐔 🐧 🐢 🐝 🦋 🐞 🐬 🐳 🦀 🦖 🐲 🦒 🐘 🦔 🦉 🦜 🐌".split()
 for i, a in enumerate(ANIMALS):
@@ -56,6 +59,12 @@ TEXTS = [
     ("T_SET_FX", "Pads d'effets", 20),
     ("T_SET_FX_HELP", "Les 8 gros boutons d'effets et le filtre, en bas.", 15),
     ("T_HIDE", "Cacher", 18), ("T_SHOW", "Afficher", 18), ("T_VOLUME", "Volume", 20),
+    ("T_LAYER_TITLE", "Ajouter une boucle", 24),
+    ("T_EXPERT", "Mode expert", 20),
+    ("T_EXP_H1", "Jouer plusieurs boucles en même temps :", 15),
+    ("T_EXP_H2", "4 cases apparaissent sous la barre du haut.", 15),
+    ("T_EXP_H3", "Touche + pour ajouter une boucle enregistrée.", 15),
+    ("T_YES_S", "Oui", 18), ("T_NO_S", "Non", 18),
     ("T_SONGS_N", "morceaux enregistrés sur 32.", 16), ("T_SONG_1", "morceau enregistré sur 32.", 16),
 ]
 # chiffres dessinés un par un : (préfixe, taille)

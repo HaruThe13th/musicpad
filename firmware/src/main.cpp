@@ -63,6 +63,14 @@ volatile int bpm = 120;
 volatile float volume = 80;          // 0 à 100
 volatile float filterV = 1;          // 0 = étouffé, 1 = son normal
 bool fxShown = true;
+bool expert = false;
+
+// Mode expert : 4 boucles enregistrées qui jouent en même temps que la grille.
+// Comme sur un Launchpad, une boucle allumée pendant la lecture démarre au début du tour suivant.
+#define LAYERS 4
+struct Layer { int8_t slot; bool on, want; };
+volatile Layer layers[LAYERS] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+volatile bool layersChanged = false;   // la tâche audio a démarré une boucle en attente
 
 struct Song { uint8_t used, kit, bpm, pad; uint16_t rows[ROWS]; };
 Song songs[SLOTS];
@@ -100,8 +108,13 @@ static void markDirty() { dirtyAt = millis() | 1; }
 static void saveState() { Song s = packState(); prefs.putBytes("state", &s, sizeof s); }
 static void saveSongs() { prefs.putBytes("songs", songs, sizeof songs); }
 static void saveSettings() {
-  uint8_t s[2] = {(uint8_t)volume, (uint8_t)fxShown};
-  prefs.putBytes("set", s, 2);
+  uint8_t s[3] = {(uint8_t)volume, (uint8_t)fxShown, (uint8_t)expert};
+  prefs.putBytes("set", s, 3);
+}
+static void saveLayers() {
+  int8_t d[LAYERS * 2];
+  for (int i = 0; i < LAYERS; i++) { d[2 * i] = layers[i].slot; d[2 * i + 1] = layers[i].want; }
+  prefs.putBytes("layers", d, sizeof d);
 }
 static void loadAll() {
   Song s;
@@ -116,8 +129,13 @@ static void loadAll() {
   if (!prefs.isKey("songs") || prefs.getBytes("songs", songs, sizeof songs) != sizeof songs) memset(songs, 0, sizeof songs);
   for (auto &x : songs)
     if (x.used && (x.kit >= KIT_COUNT || x.bpm < BPM_MIN || x.bpm > BPM_MAX)) x.used = 0;
-  uint8_t st[2];
-  if (prefs.isKey("set") && prefs.getBytes("set", st, 2) == 2) { volume = min<int>(st[0], 100); fxShown = st[1]; }
+  uint8_t st[3] = {80, 1, 0};
+  if (prefs.isKey("set") && prefs.getBytes("set", st, 3) >= 2) { volume = min<int>(st[0], 100); fxShown = st[1]; expert = st[2]; }
+  int8_t d[LAYERS * 2];
+  if (prefs.isKey("layers") && prefs.getBytes("layers", d, sizeof d) == sizeof d)
+    for (int i = 0; i < LAYERS; i++)
+      if (d[2 * i] >= 0 && d[2 * i] < SLOTS && songs[d[2 * i]].used)
+        { layers[i].slot = d[2 * i]; layers[i].on = layers[i].want = d[2 * i + 1]; }
 }
 
 // ============================================================================
@@ -166,8 +184,20 @@ static void audioTask(void *) {
       else if (counter == 0) {
         step = (step + 1) % COLS;
         playStep = step;
+        if (step == 0)   // les boucles en attente démarrent au début du tour
+          for (int l = 0; l < LAYERS; l++)
+            if (layers[l].on != layers[l].want) { layers[l].on = layers[l].want; layersChanged = true; }
         for (int r = 0; r < ROWS; r++)
           if (grid[r][step]) mixPlay(rowSample(r, kit), rowGain(r));
+        // mode expert : les autres boucles jouent en même temps, au même tempo
+        if (expert)
+          for (int l = 0; l < LAYERS; l++) {
+            int sl = layers[l].slot;
+            if (sl < 0 || !layers[l].on || !songs[sl].used) continue;
+            const Song &so = songs[sl];
+            for (int r = 0; r < ROWS; r++)
+              if ((so.rows[r] >> step) & 1) mixPlay(rowSample(r, so.kit), rowGain(r) * 0.8f);
+          }
       }
       if (playing && ++counter >= perStep) counter = 0;
       float x = mixNext() * master;
@@ -253,6 +283,8 @@ static void button(int x, int y, int w, int h, int rad, uint32_t fill, uint32_t 
   gfx->fillRoundRect(x + bw, y + bw, w - 2 * bw, h - 2 * bw, max(rad - bw, 1), hex(fill));
 }
 
+static void openSongsLayer(int i);
+static void drawThumb(int x, int y, int w, int h, const Song *s, float fade);
 // ============================================================================
 // Écran principal : géométrie
 // ============================================================================
@@ -262,7 +294,9 @@ static void button(int x, int y, int w, int h, int rad, uint32_t fill, uint32_t 
 #define LBL_W 48
 #define CW 47                         // 48 + 16 x 47 = 800
 #define FOOT_H 72
-static int gridH() { return H - BAR_H - (fxShown ? FOOT_H : 0); }
+#define LAY_H 64
+static int gridY() { return BAR_H + (expert ? LAY_H : 0); }
+static int gridH() { return H - gridY() - (fxShown ? FOOT_H : 0); }
 static int CH() { return gridH() / ROWS; }
 #define FOOT_Y (H - FOOT_H)
 
@@ -329,7 +363,7 @@ static void drawBar() {
 // Grille : même rendu que .cell / .cell.on / .cell.ph de style.css
 static void drawCell(int r, int c, bool head) {
   int ch = CH();
-  int x = LBL_W + c * CW + 2, y = BAR_H + r * ch + 2, w = CW - 4, h = ch - 4;
+  int x = LBL_W + c * CW + 2, y = gridY() + r * ch + 2, w = CW - 4, h = ch - 4;
   uint32_t dim = mix32(ROW_HEX[r], BG, c % 8 < 4 ? 0.165f : 0.11f);
   if (grid[r][c]) {
     if (head) {   // brightness(1.35) + bord blanc
@@ -343,14 +377,14 @@ static void drawCell(int r, int c, bool head) {
 }
 static void drawLabel(int r, bool flash = false) {
   int ch = CH();
-  int x = 2, y = BAR_H + r * ch + 2, w = LBL_W - 4, h = ch - 4;
+  int x = 2, y = gridY() + r * ch + 2, w = LBL_W - 4, h = ch - 4;
   uint32_t fill = flash ? ROW_HEX[r] : mix32(ROW_HEX[r], BG, 0.165f);
   gfx->fillRoundRect(x, y, w, h, 10, hex(fill));
   blitC(*ROW_EMOJI[r], x + w / 2, y + h / 2, fill);
 }
 static void drawColumn(int c, bool head) { for (int r = 0; r < ROWS; r++) drawCell(r, c, head); }
 static void drawGrid() {
-  gfx->fillRect(0, BAR_H, W, gridH(), hex(BG));
+  gfx->fillRect(0, gridY(), W, gridH(), hex(BG));
   for (int r = 0; r < ROWS; r++) drawLabel(r);
   for (int c = 0; c < COLS; c++) drawColumn(c, c == playStep);
 }
@@ -377,14 +411,72 @@ static void drawFooter() {
   blitC(E_WAVE, FIL_ICON_X, FOOT_Y + FOOT_H / 2, PANEL);
   drawFilter();
 }
-static void drawMain() { drawBar(); drawGrid(); drawFooter(); }
+
+// ---------- Mode expert : barre des 4 boucles, comme .layers-bar ----------
+#define LAY_X0 44
+#define LAY_GAP 10
+#define LAY_W ((W - LAY_X0 - 6 - 3 * LAY_GAP) / 4)
+static int layerX(int i) { return LAY_X0 + i * (LAY_W + LAY_GAP); }
+bool blinkOn = true;   // clignotement des boucles en attente
+static void drawLayer(int i) {
+  if (!expert) return;
+  int x = layerX(i), y = BAR_H + 2, h = LAY_H - 6;
+  const volatile Layer &L = layers[i];
+  int sl = L.slot;
+  if (sl >= 0 && !songs[sl].used) { layers[i].slot = -1; sl = -1; }   // le morceau a disparu
+  gfx->fillRect(x - 2, BAR_H, LAY_W + 4, LAY_H, hex(PANEL));
+  if (sl < 0) {   // case vide : ➕
+    button(x, y, LAY_W, h, 14, BTN, LINE, 3);
+    blitC(E_PLUS, x + LAY_W / 2, y + h / 2, BTN);
+    return;
+  }
+  bool on = L.on && L.want, pending = L.on != L.want;
+  uint32_t fill = on ? PURPLE : BTN;
+  uint32_t border = pending ? (blinkOn ? 0xfacc15 : fill) : (on ? 0xe9d5ff : LINE);
+  button(x, y, LAY_W, h, 14, fill, border, 3);
+  const Img &an = *E_ANIMALS_S[sl];
+  blit(an, x + 10, y + (h - an.h) / 2, fill);
+  int tx = x + 16 + an.w, tw = LAY_W - (tx - x) - 26;
+  drawThumb(tx, y + 6, tw, h - 12, &songs[sl], on ? 1 : 0.45f);
+  // ✖ pour retirer la boucle
+  int cx = x + LAY_W - 12, cy = y + 12;
+  gfx->fillCircle(cx, cy, 11, hex(LINE));
+  blitC(E_X_SMALL, cx, cy, LINE);
+}
+static void drawLayers() {
+  if (!expert) return;
+  gfx->fillRect(0, BAR_H, W, LAY_H, hex(PANEL));
+  gfx->drawFastHLine(0, BAR_H, W, hex(LINE));
+  blitC(E_STAR, LAY_X0 / 2 + 2, BAR_H + LAY_H / 2, PANEL);
+  for (int i = 0; i < LAYERS; i++) drawLayer(i);
+}
+static void setLayer(int i, int slot) {
+  layers[i].slot = slot;
+  layers[i].want = slot >= 0;
+  if (!playing || slot < 0) layers[i].on = layers[i].want;
+  saveLayers();
+}
+static void tapLayer(int i, int x, int y) {
+  volatile Layer &L = layers[i];
+  if (L.slot < 0) { openSongsLayer(i); return; }
+  if (x >= layerX(i) + LAY_W - 30 && y < BAR_H + 30) { setLayer(i, -1); drawLayer(i); return; }   // ✖
+  L.want = !L.want;
+  if (!playing) L.on = L.want;
+  saveLayers();
+  drawLayer(i);
+}
+
+static void drawMain() { drawBar(); drawLayers(); drawGrid(); drawFooter(); }
 
 // ============================================================================
 // Fenêtres : mes morceaux, « Es-tu sûr ? », paramètres
 // ============================================================================
 enum Mode { M_MAIN, M_SONGS, M_CONFIRM, M_SETTINGS };
 Mode mode = M_MAIN;
-bool songSave = true;     // fenêtre « Enregistrer » ou « Charger »
+enum SongMode { SM_SAVE, SM_OPEN, SM_LAYER };
+SongMode songMode = SM_SAVE;
+#define songSave (songMode == SM_SAVE)
+int layerTarget = -1;     // case du mode expert qui attend un morceau
 int songPage = 0;
 int pendingSlot = -1;     // case en attente de la réponse à « Es-tu sûr ? »
 int doneSlot = -1; uint32_t doneUntil = 0;   // badge ✅ / 🎵 avant fermeture
@@ -410,7 +502,7 @@ static void drawPanelBox(uint32_t titleFill, const Img &emoji, const Img &title)
 static bool hitClose(int x, int y) { return x >= CLOSE_X - 8 && y < CLOSE_Y + 56; }
 
 // Vignette d'un morceau, comme drawThumb
-static void drawThumb(int x, int y, int w, int h, const Song *s, float fade = 1) {
+static void drawThumb(int x, int y, int w, int h, const Song *s, float fade) {
   gfx->fillRect(x, y, w, h, hex(BG));
   float cw = (float)w / COLS, ch = (float)h / ROWS;
   for (int r = 0; r < ROWS; r++)
@@ -454,7 +546,7 @@ static void drawSlot(int k) {
   int i = songPage * PER_PAGE + k, x = slotX(k), y = slotY(k);
   const Song &s = songs[i];
   bool empty = !s.used;
-  float op = (!songSave && empty) ? 0.4f : 1;      // en mode « Charger », une case vide est grisée
+  float op = (!songSave && empty) ? 0.4f : 1;      // en mode « Charger » ou « Ajouter », une case vide est grisée
   uint32_t border = i == currentSlot ? 0xfacc15 : (nopeSlot == i ? 0xef4444 : LINE);
   button(x, y, SL_W, SL_H, 18, mix32(BTN, PANEL, op), mix32(border, PANEL, op), 3);
   uint32_t fill = mix32(BTN, PANEL, op);
@@ -462,19 +554,21 @@ static void drawSlot(int k) {
   drawThumb(x + 12, y + 58, SL_W - 24, (SL_W - 24) * 9 / 16, &s, empty ? 0.25f * op : 1);
   if (doneSlot == i) {
     gfx->fillRoundRect(x, y, SL_W, SL_H, 18, hex(mix32(0, fill, 0.67f)));
-    blitC(songSave ? E_OK_BIG : E_NOTE_BIG, x + SL_W / 2, y + SL_H / 2, mix32(0, fill, 0.67f));
+    blitC(songMode == SM_SAVE ? E_OK_BIG : songMode == SM_OPEN ? E_NOTE_BIG : E_STAR_BIG, x + SL_W / 2, y + SL_H / 2, mix32(0, fill, 0.67f));
   }
 }
 static void drawSongs() {
-  drawPanelBox(songSave ? 0x16a34a : 0x2563eb, songSave ? E_SAVE_T : E_LOAD_T,
-               songSave ? T_SAVE_TITLE : T_LOAD_TITLE);
+  if (songMode == SM_SAVE) drawPanelBox(0x16a34a, E_SAVE_T, T_SAVE_TITLE);
+  else if (songMode == SM_OPEN) drawPanelBox(0x2563eb, E_LOAD_T, T_LOAD_TITLE);
+  else drawPanelBox(PURPLE, E_STAR_T, T_LAYER_TITLE);
   drawPages();
   for (int k = 0; k < PER_PAGE; k++) drawSlot(k);
 }
-static void openSongs(bool save) {
-  songSave = save;
+static void openSongs(SongMode m, int layer = -1) {
+  songMode = m;
+  layerTarget = layer;
   if (currentSlot >= 0) songPage = currentSlot / PER_PAGE;
-  else if (save) {
+  else if (m == SM_SAVE) {
     int free = -1;
     for (int i = 0; i < SLOTS; i++) if (!songs[i].used) { free = i; break; }
     songPage = free >= 0 ? free / PER_PAGE : 0;
@@ -483,6 +577,7 @@ static void openSongs(bool save) {
   drawSongs();
 }
 static void closePanel() { mode = M_MAIN; drawMain(); }
+static void openSongsLayer(int i) { openSongs(SM_LAYER, i); }
 
 // « Es-tu sûr ? »
 #define CF_X 90
@@ -514,8 +609,8 @@ static void drawConfirm() {
     from = &cur; to = &songs[pendingSlot];
   }
   int thY = CF_Y + 110;
-  drawThumb(cx - 30 - 200, thY, 200, 112, from);
-  drawThumb(cx + 30, thY, 200, 112, to);
+  drawThumb(cx - 30 - 200, thY, 200, 112, from, 1);
+  drawThumb(cx + 30, thY, 200, 112, to, 1);
   gfx->fillTriangle(cx - 12, thY + 44, cx - 12, thY + 68, cx + 14, thY + 56, hex(TEXT));   // ➜
   // ❌ Non  /  ✅ Oui, remplacer  ou  📂 Oui, ouvrir
   button(CF_X + 40, CF_BTN_Y, 240, 60, 16, BTN, LINE, 3);
@@ -558,14 +653,19 @@ static void tapSlot(int i) {
     else doSave(i);
   } else {
     if (!songs[i].used) { nopeSlot = i; nopeUntil = millis() + 300; drawSlot(i % PER_PAGE); return; }
-    if (unsaved()) askConfirm(i);
+    if (songMode == SM_LAYER) {
+      setLayer(layerTarget, i);
+      doneSlot = i; doneUntil = millis() + 650;   // badge ⭐ puis fermeture
+      drawSlot(i % PER_PAGE);
+    } else if (unsaved()) askConfirm(i);
     else doOpen(i);
   }
 }
 
-// Paramètres
-#define ST_ROW1 (BOX_Y + 90)
-#define ST_ROW2 (BOX_Y + 200)
+// Paramètres : mode expert, pads d'effets, volume (ordre de la version web)
+#define ST_EXP (BOX_Y + 76)
+#define ST_ROW1 (ST_EXP + 112)
+#define ST_ROW2 (ST_ROW1 + 90)
 #define CH_X (BOX_X + BOX_W - 16 - 2 * 110 - 6)
 #define VOL_X0 (BOX_X + BOX_W - 16 - 240)
 #define VOL_X1 (BOX_X + BOX_W - 16 - 16)
@@ -577,34 +677,45 @@ static void drawVolume() {
   gfx->fillRoundRect(VOL_X0, cy - 4, x - VOL_X0, 8, 4, hex(PURPLE));
   gfx->fillCircle(x, cy, 18, hex(PURPLE));
 }
-static void drawChoice() {
+// Deux boutons « choix » ; le second est le choix « oui / afficher ».
+static void drawChoice(int y, bool second, const Img &t0, const Img &t1) {
   for (int k = 0; k < 2; k++) {
-    bool on = (k == 1) == fxShown;
+    bool on = (k == 1) == second;
     int x = CH_X + k * 116;
     uint32_t fill = on ? PURPLE : BTN;
-    button(x, ST_ROW1 + 4, 110, 52, 14, fill, on ? PURPLE_L : LINE);
-    blitC(k ? T_SHOW : T_HIDE, x + 55, ST_ROW1 + 30, fill);
+    button(x, y + 4, 110, 52, 14, fill, on ? PURPLE_L : LINE);
+    blitC(k ? t1 : t0, x + 55, y + 30, fill);
   }
+}
+static void drawChoices() {
+  drawChoice(ST_EXP + 12, expert, T_NO_S, T_YES_S);
+  drawChoice(ST_ROW1, fxShown, T_HIDE, T_SHOW);
 }
 static void drawSettings() {
   drawPanelBox(BTN, E_GEAR_T, T_SETTINGS);
   int lx = BOX_X + 24;
+  blit(E_STAR_S, lx, ST_EXP + 4, PANEL);
+  blit(T_EXPERT, lx + E_STAR_S.w + 8, ST_EXP + 2, PANEL);
+  blit(T_EXP_H1, lx, ST_EXP + 36, PANEL, MUTED);
+  blit(T_EXP_H2, lx, ST_EXP + 56, PANEL, MUTED);
+  blit(T_EXP_H3, lx, ST_EXP + 76, PANEL, MUTED);
+  gfx->drawFastHLine(BOX_X + 16, ST_ROW1 - 8, BOX_W - 32, hex(LINE));
   blit(E_FX_SET, lx, ST_ROW1 + 6, PANEL);
   blit(T_SET_FX, lx + E_FX_SET.w + 8, ST_ROW1 + 4, PANEL);
   blit(T_SET_FX_HELP, lx, ST_ROW1 + 40, PANEL, MUTED);
-  drawChoice();
-  gfx->drawFastHLine(BOX_X + 16, ST_ROW1 + 86, BOX_W - 32, hex(LINE));
+  drawChoices();
+  gfx->drawFastHLine(BOX_X + 16, ST_ROW1 + 80, BOX_W - 32, hex(LINE));
   blit(E_VOLUME, lx, ST_ROW2 + 14, PANEL);
   blit(T_VOLUME, lx + E_VOLUME.w + 8, ST_ROW2 + 12, PANEL);
   drawVolume();
-  gfx->drawFastHLine(BOX_X + 16, ST_ROW2 + 70, BOX_W - 32, hex(LINE));
+  gfx->drawFastHLine(BOX_X + 16, ST_ROW2 + 66, BOX_W - 32, hex(LINE));
   int n = 0;
   for (auto &s : songs) n += s.used;
   char t[4]; snprintf(t, sizeof t, "%d", n);
   const Img &tx = n > 1 ? T_SONGS_N : T_SONG_1;
   int w = numWidth(D15, t);
-  drawNum(D15, t, lx + w / 2, ST_ROW2 + 100, PANEL, 0x93c5fd);
-  blit(tx, lx + w + 6, ST_ROW2 + 100 - tx.h / 2, PANEL, 0x93c5fd);
+  drawNum(D15, t, lx + w / 2, ST_ROW2 + 92, PANEL, 0x93c5fd);
+  blit(tx, lx + w + 6, ST_ROW2 + 92 - tx.h / 2, PANEL, 0x93c5fd);
 }
 
 // ============================================================================
@@ -631,15 +742,21 @@ static void barTap(int x) {
   for (int i = 0; i < B_COUNT; i++) if (x >= BX[i] - 2 && x < BX[i] + BW[i] + 2) b = i;
   if (b != B_CLEAR && clearArmed) { clearArmed = false; drawClear(); }
   switch (b) {
-    case B_PLAY: playing = !playing; drawPlay(); break;
+    case B_PLAY:
+      if (!playing) {   // au départ, chaque boucle prend l'état voulu
+        for (int l = 0; l < LAYERS; l++) layers[l].on = layers[l].want;
+        drawLayers();
+      }
+      playing = !playing; drawPlay();
+      break;
     case B_KIT0: case B_KIT1: case B_KIT2:
       kit = b - B_KIT0; drawKits(); markDirty();
       queueSound(R_A4);              // on entend tout de suite la nouvelle ambiance
       break;
     case B_SLOWER: setBpm(bpm - BPM_STEP); drawTempo(); break;
     case B_FASTER: setBpm(bpm + BPM_STEP); drawTempo(); break;
-    case B_SAVE: openSongs(true); break;
-    case B_LOAD: openSongs(false); break;
+    case B_SAVE: openSongs(SM_SAVE); break;
+    case B_LOAD: openSongs(SM_OPEN); break;
     case B_SURPRISE: surprise(); drawGrid(); break;
     case B_CLEAR:
       // deux appuis pour effacer : un enfant qui frôle le bouton ne perd pas sa boucle
@@ -732,13 +849,18 @@ enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME };
 static Drag pressMain(int x, int y) {
   if (y < BAR_H) { barTap(x); return D_NONE; }
   if (clearArmed) { clearArmed = false; drawClear(); }
+  if (expert && y < gridY()) {
+    for (int i = 0; i < LAYERS; i++)
+      if (x >= layerX(i) && x < layerX(i) + LAY_W) tapLayer(i, x, y);
+    return D_NONE;
+  }
   if (fxShown && y >= FOOT_Y) {
     if (x >= FIL_ICON_X - 20) return D_FILTER;
     fxTap(x);
     return D_NONE;
   }
   if (x < LBL_W) {           // étiquette de ligne : on l'entend
-    int r = (y - BAR_H) / CH();
+    int r = (y - gridY()) / CH();
     if (r >= 0 && r < ROWS) {
       queueSound(r);
       drawLabel(r, true); labelFlash = r; labelFlashUntil = millis() + 150;
@@ -771,9 +893,14 @@ static Drag pressPanel(int x, int y) {
     return D_NONE;
   }
   // paramètres
+  if (y >= ST_EXP && y < ST_EXP + 76 && x >= CH_X) {
+    bool on = x >= CH_X + 113;
+    if (on != expert) { expert = on; saveSettings(); drawChoices(); }
+    return D_NONE;
+  }
   if (y >= ST_ROW1 && y < ST_ROW1 + 60 && x >= CH_X) {
     bool show = x >= CH_X + 113;
-    if (show != fxShown) { fxShown = show; saveSettings(); drawChoice(); }
+    if (show != fxShown) { fxShown = show; saveSettings(); drawChoices(); }
     return D_NONE;
   }
   if (y >= ST_ROW2 && y < ST_ROW2 + 60 && x >= VOL_X0 - 24) return D_VOLUME;
@@ -842,6 +969,17 @@ void loop() {
     if (mode == M_SONGS && i / PER_PAGE == songPage) drawSlot(i % PER_PAGE);
   }
   if (dirtyAt && now - dirtyAt > 1000) { dirtyAt = 0; saveState(); }
+  // mode expert : boucles démarrées par la tâche audio, et clignotement de celles en attente
+  if (mode == M_MAIN && expert) {
+    bool redraw = layersChanged;
+    layersChanged = false;
+    bool b = (now / 250) % 2 == 0;
+    if (b != blinkOn) {
+      blinkOn = b;
+      for (int i = 0; i < LAYERS; i++) if (layers[i].slot >= 0 && layers[i].on != layers[i].want) redraw = true;
+    }
+    if (redraw) for (int i = 0; i < LAYERS; i++) drawLayer(i);
+  }
 
   serialTools();
   int x, y;
@@ -854,15 +992,15 @@ void loop() {
       lastR = lastC = -1;
       drag = mode == M_MAIN ? pressMain(x, y) : pressPanel(x, y);
       if (drag == D_PAINT) {
-        int c = (x - LBL_W) / CW, r = (y - BAR_H) / CH();
+        int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
         if (r < ROWS && c < COLS) paintOn = !grid[r][c];
       }
     }
     if (drag == D_PAINT && mode == M_MAIN) {
       // Glisser = peindre : la première case touchée décide si l'on allume ou si l'on
       // éteint, puis chaque nouvelle case traversée prend le même état.
-      int c = (x - LBL_W) / CW, r = (y - BAR_H) / CH();
-      if (x >= LBL_W && y >= BAR_H && r < ROWS && c < COLS && (r != lastR || c != lastC)) {
+      int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
+      if (x >= LBL_W && y >= gridY() && r < ROWS && c < COLS && (r != lastR || c != lastC)) {
         lastR = r; lastC = c;
         if (grid[r][c] != paintOn) {
           grid[r][c] = paintOn;
