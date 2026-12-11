@@ -185,6 +185,93 @@ static Sample makeHat() {
   return render(0.1f, [&](float t) { return hp.run(noise()) * env(t, 1, 0.002f, 0.06f); });
 }
 
+
+// ---------- les 8 effets (pads du bas), comme EFFECTS dans sounds.js ----------
+
+static float lin(float v0, float v1, float t, float T) {   // linearRampToValueAtTime
+  if (t <= 0) return v0;
+  if (t >= T) return v1;
+  return v0 + (v1 - v0) * t / T;
+}
+// setValueCurveAtTime : interpolation linéaire entre points régulièrement espacés.
+static float curve(const float *v, int n, float t, float T) {
+  if (t >= T) return v[n - 1];
+  float x = t / T * (n - 1);
+  int i = (int)x;
+  return v[i] + (v[i + 1] - v[i]) * (x - i);
+}
+
+static Sample fxLaser() {
+  Osc o; Biquad lp; lp.set(LP, 5000, 1);
+  return render(0.45f, [&](float t) {
+    return lp.run(o.next(SQUARE, expRamp(2000, 100, t, 0.4f))) * env(t, 1, 0.003f, 0.4f);
+  });
+}
+static Sample fxRobot() {
+  Osc src; Biquad f[3];
+  static const float F[3][4] = {{400, 750, 8, 1}, {800, 1150, 8, 0.7f}, {2500, 2600, 10, 0.3f}};
+  return render(0.9f, [&](float t) {
+    float fr = t < 0.4f ? lin(110, 131, t, 0.4f) : lin(131, 110, t - 0.4f, 0.4f);
+    float x = src.next(SAW, fr), y = 0;
+    for (int i = 0; i < 3; i++) { f[i].sweep(BP, lin(F[i][0], F[i][1], t, 0.5f), F[i][2]); y += f[i].run(x) * F[i][3]; }
+    float g = t < 0.03f ? expRamp(0.0001f, 1, t, 0.03f) : (t < 0.65f ? 1 : expRamp(1, 0.0001f, t - 0.65f, 0.23f));
+    return y * g;
+  });
+}
+static Sample fxRocket() {
+  Osc s; Biquad bp;
+  return render(2.0f, [&](float t) {
+    bp.sweep(BP, expRamp(200, 8000, t, 1.8f), 3);
+    float x = bp.run(noise()) + 0.12f * s.next(SAW, expRamp(110, 880, t, 1.8f));
+    float g = t < 1.8f ? expRamp(0.05f, 1, t, 1.8f) : expRamp(1, 0.0001f, t - 1.8f, 0.18f);
+    return x * g;
+  });
+}
+static Sample fxBoom() {
+  Osc o; Biquad hp; hp.set(HP, 3000, 1);
+  return render(1.8f, [&](float t) {
+    return hp.run(noise()) * env(t, 0.6f, 0.002f, 1.7f)
+         + o.next(SINE, expRamp(90, 38, t, 0.6f)) * env(t, 1, 0.003f, 0.9f);
+  });
+}
+static Sample fxBoing() {
+  Osc o;
+  return render(0.6f, [&](float t) {
+    float f = t < 0.15f ? expRamp(150, 600, t, 0.15f)
+            : t < 0.3f ? expRamp(600, 300, t - 0.15f, 0.15f)
+            : expRamp(300, 500, t - 0.3f, 0.15f);
+    return o.next(TRI, f) * env(t, 1, 0.005f, 0.55f);
+  });
+}
+static Sample fxChord() {
+  Osc o[4]; Biquad lp;
+  static const float F[4] = {220.0f, 261.63f, 329.63f, 440.0f};   // La3 Do4 Mi4 La4
+  return render(1.0f, [&](float t) {
+    lp.sweep(LP, expRamp(3000, 800, t, 0.6f), 4);
+    float x = 0;
+    for (int i = 0; i < 4; i++) x += o[i].next(SAW, F[i] * cents(i % 2 ? 6 : -6));
+    return lp.run(x) * env(t, 1, 0.005f, 0.9f);
+  });
+}
+static Sample fxScratch() {
+  Osc s; Biquad bp; bp.set(BP, 1200, 1);
+  static const float FR[7] = {150, 700, 200, 900, 120, 600, 150};
+  static const float GN[7] = {0, 1, 0.2f, 1, 0.1f, 1, 0};
+  return render(0.55f, [&](float t) {
+    return bp.run(s.next(SAW, curve(FR, 7, t, 0.5f))) * curve(GN, 7, t, 0.5f);
+  });
+}
+static Sample fxSiren() {
+  Osc o, lfo;
+  return render(1.5f, [&](float t) {
+    float f = 700 + 250 * lfo.next(SINE, 3);
+    float g = t < 0.05f ? expRamp(0.0001f, 1, t, 0.05f) : (t < 1.2f ? 1 : expRamp(1, 0.0001f, t - 1.2f, 0.25f));
+    return o.next(TRI, f) * g;
+  });
+}
+
+static Sample fx[FX_COUNT];
+
 void synthBuild() {
   scratch = (float *)ps_malloc(SR * 2 * sizeof(float));
   for (int i = 0; i < 5; i++) {
@@ -198,6 +285,8 @@ void synthBuild() {
   kick = makeKick();
   clap = makeClap();
   hat = makeHat();
+  fx[0] = fxLaser(); fx[1] = fxRobot(); fx[2] = fxRocket(); fx[3] = fxBoom();
+  fx[4] = fxBoing(); fx[5] = fxChord(); fx[6] = fxScratch(); fx[7] = fxSiren();
   free(scratch);
 }
 
@@ -210,6 +299,7 @@ const Sample &rowSample(int row, int kit) {
 }
 
 float rowGain(int row) { return GAIN[row]; }
+const Sample &fxSample(int i) { return fx[i]; }
 
 // ---------- mélangeur ----------
 
