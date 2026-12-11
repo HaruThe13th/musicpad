@@ -804,19 +804,19 @@ static void drawSettings() {
 // Mode expert : table de mixage
 // ============================================================================
 // Barre du haut
-#define MX_GRID_X 6
+#define MX_PLAY_X 6        // même place et même taille que ▶ sur l'écran de la grille
+#define MX_PLAY_W 70
+#define MX_GRID_X 82
 #define MX_GRID_W 52
-#define MX_PLAY_X 64
-#define MX_PLAY_W 64
-#define MX_SLOW_X 134
-#define MX_BPM_X 180
-#define MX_FAST_X 230
-#define MX_PAGE_X 280
+#define MX_SLOW_X 140
+#define MX_BPM_X 186
+#define MX_FAST_X 236
+#define MX_PAGE_X 286
 #define MX_PAGE_W 40
-#define MX_FADE_X 464
-#define MX_FADE_W 96
-#define MX_REP_X 566
-#define MX_REP_W 104
+#define MX_FADE_X 470
+#define MX_FADE_W 92
+#define MX_REP_X 568
+#define MX_REP_W 102
 #define MX_CHAIN_X 676
 #define MX_CHAIN_W 118
 // Pads de boucles : 2 rangées de 4
@@ -1267,7 +1267,7 @@ static Drag pressMain(int x, int y) {
 
 static Drag pressMixer(int x, int y) {
   if (y < BAR_H) {
-    if (x < MX_GRID_X + MX_GRID_W) closeMixer();
+    if (x >= MX_GRID_X && x < MX_GRID_X + MX_GRID_W) closeMixer();
     else if (x >= MX_PLAY_X && x < MX_PLAY_X + MX_PLAY_W) {
       if (!playing) mixOn = mixWant;
       playing = !playing; drawMixPlay(); drawMixPads();
