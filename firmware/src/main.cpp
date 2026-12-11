@@ -1084,25 +1084,29 @@ static uint8_t gtRead8(uint16_t reg) {
   Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)1);
   return Wire.available() ? Wire.read() : 0;
 }
-// Renvoie true si une nouvelle trame avec au moins un doigt est arrivée.
-static bool touchPoint(int &x, int &y) {
+// Lit une trame du GT911 : jusqu'à 5 doigts, chacun avec son numéro de suivi.
+// Renvoie -1 s'il n'y a pas de nouvelle trame, sinon le nombre de doigts.
+#define MAX_TOUCH 5
+static int touchFrame(int *ids, int *xs, int *ys) {
   uint8_t st = gtRead8(0x814E);
-  if (!(st & 0x80)) return false;           // pas de nouvelle trame : on ne conclut rien
-  uint8_t n = st & 0x0F;
+  if (!(st & 0x80)) return -1;              // pas de nouvelle trame : on ne conclut rien
+  int n = min<int>(st & 0x0F, MAX_TOUCH);
   if (n > 0) {
     Wire.beginTransmission(GT911_ADDR1);
-    Wire.write(0x81); Wire.write(0x50);
+    Wire.write(0x81); Wire.write(0x4F);     // 8 octets par doigt : numéro, x, y, taille
     Wire.endTransmission();
-    Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)4);
-    uint8_t d[4] = {0};
-    for (int i = 0; i < 4 && Wire.available(); i++) d[i] = Wire.read();
-    x = d[0] | (d[1] << 8);
-    y = d[2] | (d[3] << 8);
+    Wire.requestFrom((uint8_t)GT911_ADDR1, (uint8_t)(8 * n));
+    uint8_t d[8 * MAX_TOUCH] = {0};
+    for (int i = 0; i < 8 * n && Wire.available(); i++) d[i] = Wire.read();
+    for (int k = 0; k < n; k++) {
+      const uint8_t *p = d + 8 * k;
+      ids[k] = p[0]; xs[k] = p[1] | (p[2] << 8); ys[k] = p[3] | (p[4] << 8);
+    }
   }
   Wire.beginTransmission(GT911_ADDR1);      // acquitter la trame
   Wire.write(0x81); Wire.write(0x4E); Wire.write(0);
   Wire.endTransmission();
-  return n > 0;
+  return n;
 }
 #define RELEASE_MS 120   // sans doigt vu pendant ce délai, le doigt est levé
 
@@ -1178,7 +1182,10 @@ static Drag pressMixer(int x, int y) {
   }
   {
     int dx = x - DK_X, dy = y - DK_Y;
-    if (dx * dx + dy * dy <= DK_R * DK_R) { discDown(x, y); return D_SCRATCH; }
+    if (dx * dx + dy * dy <= DK_R * DK_R) {
+      if (scratchOn) return D_NONE;   // un seul doigt mène le disque
+      discDown(x, y); return D_SCRATCH;
+    }
   }
   if (y >= MP_Y && y < MP_Y + 2 * MP_H + MP_GAP) {
     int c = (x - MP_X) / (MP_W + MP_GAP), r = (y - MP_Y) / (MP_H + MP_GAP);
@@ -1255,6 +1262,7 @@ void setup() {
   // Tactile AVANT l'I2S : le reset du GT911 a besoin d'IO18, qui devient ensuite LRCLK.
   Wire.setBufferSize(256);  // le GT911 lit 185 octets de config ; le tampon par défaut (128) ne suffit pas
   tp.begin(GT911_ADDR1);
+  Serial.printf("Tactile : %d doigts au plus\n", gtRead8(0x804C) & 0x0F);
 
   i2s.setPins(I2S_BCLK, I2S_LRCLK, I2S_DOUT);
   if (!i2s.begin(I2S_MODE_STD, SR, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO))
@@ -1264,13 +1272,65 @@ void setup() {
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 5, nullptr, 0);
 }
 
+// ---------- Doigts ----------
+struct Finger { bool active; int id; Drag drag; bool paintOn; int lastR, lastC; uint32_t seen; };
+static Finger fingers[MAX_TOUCH + 1];
+static bool anyFinger(Drag d) {
+  for (auto &f : fingers) if (f.active && f.drag == d) return true;
+  return false;
+}
+static void fingerUp(Finger &f) {
+  f.active = false;
+  Drag d = f.drag;
+  f.drag = D_NONE;
+  if (d == D_VOLUME) saveSettings();
+  if (d == D_SCRATCH) discUp();
+  if (d == D_REPEAT && !anyFinger(D_REPEAT)) { repeatOn = false; if (mode == M_MIXER) drawMixRepeat(); }
+}
+static void fingerAt(int id, int x, int y, uint32_t now, int shownStep) {
+  Finger *f = nullptr;
+  for (auto &g : fingers) if (g.active && g.id == id) f = &g;
+  if (!f) {   // nouveau doigt
+    for (auto &g : fingers) if (!g.active) { f = &g; break; }
+    if (!f) return;
+    *f = {true, id, D_NONE, true, -1, -1, now};
+    f->drag = mode == M_MAIN ? pressMain(x, y) : mode == M_MIXER ? pressMixer(x, y) : pressPanel(x, y);
+    if (f->drag == D_PAINT) {
+      int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
+      if (r < ROWS && c < COLS) f->paintOn = !grid[r][c];
+    }
+  }
+  f->seen = now;
+  Drag drag = f->drag;
+  if (drag == D_PAINT && mode == M_MAIN) {
+    // Glisser = peindre : la première case touchée décide si l'on allume ou si l'on
+    // éteint, puis chaque nouvelle case traversée prend le même état.
+    int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
+    if (x >= LBL_W && y >= gridY() && r < ROWS && c < COLS && (r != f->lastR || c != f->lastC)) {
+      f->lastR = r; f->lastC = c;
+      if (grid[r][c] != f->paintOn) {
+        grid[r][c] = f->paintOn;
+        if (f->paintOn) queueSound(r);   // on entend la case tout de suite
+        drawCell(r, c, c == shownStep);
+        markDirty();
+      }
+    }
+  } else if (drag == D_FILTER) {
+    filterV = constrain((float)(x - FIL_X0) / (FIL_X1 - FIL_X0), 0.0f, 1.0f);
+    drawFilter();
+  } else if (drag == D_SCRATCH && mode == M_MIXER) {
+    discMove(x, y);
+  } else if (drag == D_MFILTER && mode == M_MIXER) {
+    filterV = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0), 0.0f, 1.0f);
+    drawMixFilter();
+  } else if (drag == D_VOLUME && mode == M_SETTINGS) {
+    volume = constrain((x - VOL_X0) * 100 / (VOL_X1 - VOL_X0), 0, 100);
+    drawVolume();
+  }
+}
+
 void loop() {
   static int shownStep = -1;
-  static bool down = false;
-  static Drag drag = D_NONE;
-  static uint32_t lastSeen = 0;
-  static bool paintOn = true;
-  static int lastR = -1, lastC = -1;
   uint32_t now = millis();
 
   // tête de lecture
@@ -1297,51 +1357,12 @@ void loop() {
   if (mode == M_MIXER) mixerTick(now);
 
   serialTools();
-  int x, y;
-  bool touched = touchPoint(x, y);
-  if (!touched && injLeft > 0) { injLeft--; x = injX; y = injY; touched = true; }
-  if (touched) {
-    lastSeen = now;
-    if (!down) {
-      down = true;
-      lastR = lastC = -1;
-      drag = mode == M_MAIN ? pressMain(x, y) : mode == M_MIXER ? pressMixer(x, y) : pressPanel(x, y);
-      if (drag == D_PAINT) {
-        int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
-        if (r < ROWS && c < COLS) paintOn = !grid[r][c];
-      }
-    }
-    if (drag == D_PAINT && mode == M_MAIN) {
-      // Glisser = peindre : la première case touchée décide si l'on allume ou si l'on
-      // éteint, puis chaque nouvelle case traversée prend le même état.
-      int c = (x - LBL_W) / CW, r = (y - gridY()) / CH();
-      if (x >= LBL_W && y >= gridY() && r < ROWS && c < COLS && (r != lastR || c != lastC)) {
-        lastR = r; lastC = c;
-        if (grid[r][c] != paintOn) {
-          grid[r][c] = paintOn;
-          if (paintOn) queueSound(r);   // on entend la case tout de suite
-          drawCell(r, c, c == shownStep);
-          markDirty();
-        }
-      }
-    } else if (drag == D_FILTER) {
-      filterV = constrain((float)(x - FIL_X0) / (FIL_X1 - FIL_X0), 0.0f, 1.0f);
-      drawFilter();
-    } else if (drag == D_SCRATCH && mode == M_MIXER) {
-      discMove(x, y);
-    } else if (drag == D_MFILTER && mode == M_MIXER) {
-      filterV = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0), 0.0f, 1.0f);
-      drawMixFilter();
-    } else if (drag == D_VOLUME && mode == M_SETTINGS) {
-      volume = constrain((x - VOL_X0) * 100 / (VOL_X1 - VOL_X0), 0, 100);
-      drawVolume();
-    }
-  } else if (down && now - lastSeen > RELEASE_MS) {
-    down = false;
-    if (drag == D_VOLUME) saveSettings();
-    if (drag == D_SCRATCH) discUp();
-    if (drag == D_REPEAT) { repeatOn = false; if (mode == M_MIXER) drawMixRepeat(); }
-    drag = D_NONE;
-  }
+  // Multitouch : chaque doigt a son propre geste (peindre, filtre, disque…).
+  int ids[MAX_TOUCH], xs[MAX_TOUCH], ys[MAX_TOUCH];
+  int n = touchFrame(ids, xs, ys);
+  if (n < 0 && injLeft > 0) { injLeft--; n = 1; ids[0] = 99; xs[0] = injX; ys[0] = injY; }
+  for (int k = 0; k < n; k++) fingerAt(ids[k], xs[k], ys[k], now, shownStep);
+  for (auto &f : fingers)
+    if (f.active && now - f.seen > RELEASE_MS) fingerUp(f);
   delay(5);
 }
