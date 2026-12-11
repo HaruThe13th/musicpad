@@ -781,8 +781,10 @@ static void drawMixPad(int k) {
   bool on = (mixOn >> sl) & 1, want = (mixWant >> sl) & 1, pending = on != want;
   bool lit = on && want;
   uint32_t fill = lit ? PURPLE : BTN;
-  uint32_t border = pending ? (mixBlink ? 0xfacc15 : fill) : (lit ? 0xffffff : LINE);
+  uint32_t border = pending ? fill : (lit ? 0xffffff : LINE);
   button(x, y, MP_W, MP_H, 18, fill, border, 4);
+  // le jaune ne passe que par drawRing, qui l'efface ensuite pixel pour pixel
+  if (pending && mixBlink) drawRing(x, y, MP_W, MP_H, 18, 4, 0xfacc15);
   blitC(*E_ANIMALS[sl], x + 32, y + (MP_H - 24) / 2 + 2, fill);
   drawThumb(x + 60, y + 12, MP_W - 72, MP_H - 42, &so, lit ? 1 : 0.6f);
   drawMixProgress(k, -1, playStep);
