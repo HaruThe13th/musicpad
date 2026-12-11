@@ -79,10 +79,13 @@ int mixPage = 0;
 volatile bool scratchOn = false;
 volatile float scratchRate = 0;   // 1 = vitesse normale du disque
 volatile bool repeatOn = false;   // bouton Répéter tenu
+volatile float echoV = 0;         // fader d'écho de la table de mixage, 0 = sec
 volatile float discPos = 0;       // où en est le morceau dans la mesure, 0 à 1 (cadran du disque)
 volatile uint32_t fadeOut = 0, fadeIn = 0;   // boucles en train de descendre / monter (Fondu)
 #define HIST_N 65536              // ≈ 3 s de son gardé en mémoire
 float *hist;
+#define ECHO_N 16384              // ≈ 0,74 s : 3 doubles croches à 80 BPM et plus
+float *echoBuf;
 
 struct Song { uint8_t used, kit, bpm, pad; uint16_t rows[ROWS]; };
 Song songs[SLOTS];
@@ -166,6 +169,8 @@ static void audioTask(void *) {
   uint32_t hw = 0;              // où l'on écrit dans l'historique
   float back = 1, rate = 0, g = 0;  // tête du disque (échantillons derrière le présent), vitesse, part du disque
   bool wasOn = false, wasRep = false;
+  float eW = 0;
+  uint32_t ew = 0;
   uint32_t repStart = 0, repLen = 1, repPos = 0;
   float gr = 0;
   for (;;) {
@@ -185,6 +190,7 @@ static void audioTask(void *) {
       b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
     }
     float master = volume / 100.0f * 0.9f;
+    eW += ((mixerOpen ? echoV : 0.0f) * 0.8f - eW) * 0.3f;   // lissé par bloc
     uint32_t perStep = (uint32_t)(SR * 60.0f / bpm / 4);   // doubles croches
     for (int i = 0; i < 256; i++) {
       bool on = scratchOn;
@@ -262,6 +268,15 @@ static void audioTask(void *) {
       } else g = 0;
       // la bande garde le morceau tel qu'il joue (ni répété ni scratché), à l'arrêt elle ne bouge pas
       if (!on && playing) { hist[hw] = live; hw = (hw + 1) & (HIST_N - 1); }
+      // écho calé sur le tempo (3 doubles croches), dosé par le fader
+      if (eW > 0.0005f || echoV > 0) {
+        uint32_t dl = perStep * 3;
+        if (dl >= ECHO_N) dl = ECHO_N - 1;
+        float d = echoBuf[(ew + ECHO_N - dl) & (ECHO_N - 1)];
+        echoBuf[ew] = x + d * (0.3f + 0.4f * eW);
+        ew = (ew + 1) & (ECHO_N - 1);
+        x += d * eW;
+      }
       float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
       x2 = x1; x1 = x; y2 = y1; y1 = y;
       int16_t o = (int16_t)(tanhf(y) * 26000);   // limiteur doux, à la place du compresseur web
@@ -299,11 +314,14 @@ static const Img *const ROW_EMOJI[ROWS] = {&E_PIANO, &E_PIANO, &E_PIANO, &E_PIAN
 static const Img *const KIT_EMOJI[KIT_COUNT] = {&E_KIT_ROBOT, &E_KIT_DISCO, &E_KIT_ESPACE};
 static const Img *const KIT_TEXT[KIT_COUNT] = {&T_ROBOT, &T_DISCO, &T_ESPACE};
 static const uint32_t FX_HEX[FX_COUNT] = {0xfacc15, 0x94a3b8, 0x38bdf8, 0xfb923c,
-                                          0x4ade80, 0xf472b6, 0xa78bfa, 0xef4444};
+                                          0x4ade80, 0xf472b6, 0xa78bfa, 0xef4444,
+                                          0xf59e0b, 0xfde047, 0xfb7185};
 static const Img *const FX_EMOJI[FX_COUNT] = {&E_FX_LASER, &E_FX_ROBOT, &E_FX_ROCKET, &E_FX_BOOM,
-                                              &E_FX_BOING, &E_FX_CHORD, &E_FX_SCRATCH, &E_FX_SIREN};
+                                              &E_FX_BOING, &E_FX_CHORD, &E_FX_SCRATCH, &E_FX_SIREN,
+                                              &E_FX_HORN, &E_FX_COIN, &E_FX_CROWD};
 static const Img *const FX_TEXT[FX_COUNT] = {&T_FX_LASER, &T_FX_ROBOT, &T_FX_ROCKET, &T_FX_BOOM,
-                                             &T_FX_BOING, &T_FX_CHORD, &T_FX_SCRATCH, &T_FX_SIREN};
+                                             &T_FX_BOING, &T_FX_CHORD, &T_FX_SCRATCH, &T_FX_SIREN,
+                                             &T_FX_HORN, &T_FX_COIN, &T_FX_CROWD};
 static const uint32_t PAGE_HEX[PAGES] = {0xff3b6b, 0xffd23f, 0x4ade80, 0x38bdf8};
 
 // Dessine une image en la mélangeant à un fond uni connu (on dessine toujours sur un
@@ -552,7 +570,7 @@ static void drawFilter() {
 static void drawFooter() {
   if (!fxShown) return;
   gfx->fillRect(0, FOOT_Y, W, FOOT_H, hex(PANEL));
-  for (int i = 0; i < FX_COUNT; i++) drawPad(i, false);
+  for (int i = 0; i < GRID_FX; i++) drawPad(i, false);
   blitC(E_WAVE, FIL_ICON_X, FOOT_Y + FOOT_H / 2, PANEL);
   drawFilter();
 }
@@ -829,12 +847,18 @@ static void drawSettings() {
 #define MP_H 100
 #define MP_GAP 6
 // Effets et filtre, en grand
+// Effets : même taille que sur la grille (62 × 60), les 11 sur une rangée
 #define MF_Y 338
-#define MF_H 70
-#define MF_W 91
-#define MW_Y 416
-#define MW_X0 80
-#define MW_X1 770
+#define MF_H 60
+#define MF_W PAD_W
+#define MF_GAP 10
+#define MF_X 8
+// Deux faders côte à côte : filtre 🌊 à gauche, écho 🏔️ à droite
+#define MW_Y 406
+#define MW_X0 56
+#define MW_X1 350
+#define ME_X0 448
+#define ME_X1 776
 
 static int mpX(int k) { return MP_X + (k % 4) * (MP_W + MP_GAP); }
 static int mpY(int k) { return MP_Y + (k / 4) * (MP_H + MP_GAP); }
@@ -1027,16 +1051,22 @@ static void discUp() {
 }
 static void drawMixPads() { for (int k = 0; k < PER_PAGE; k++) drawMixPad(k); }
 static void drawMixFx(int i, bool hit) {
-  int x = 8 + i * (MF_W + 8);
+  int x = MF_X + i * (MF_W + MF_GAP);
   uint32_t fill = hit ? FX_HEX[i] : mix32(FX_HEX[i], BG, 0.22f);
-  gfx->fillRoundRect(x, MF_Y, MF_W, MF_H, 16, hex(fill));
-  blitC(*FX_EMOJI[i], x + MF_W / 2, MF_Y + 24, fill);
-  blitC(*FX_TEXT[i], x + MF_W / 2, MF_Y + MF_H - 14, fill, hit ? 0x111111 : TEXT);
+  gfx->fillRoundRect(x, MF_Y, MF_W, MF_H, 14, hex(fill));
+  blitC(*FX_EMOJI[i], x + MF_W / 2, MF_Y + 22, fill);
+  blitC(*FX_TEXT[i], x + MF_W / 2, MF_Y + MF_H - 12, fill, hit ? 0x111111 : TEXT);
 }
 static int mixFilterX() { return MW_X0 + (int)(filterV * (MW_X1 - MW_X0)); }
+static void drawMixEcho();
 static void drawMixFilter() {
-  drawSlider(MW_X0 - 26, MW_Y, MW_X1 - MW_X0 + 52, 62, MW_X0, MW_X1, MW_Y + 30, 12, 24, mixFilterX(),
+  drawSlider(MW_X0 - 22, MW_Y, MW_X1 - MW_X0 + 44, 62, MW_X0, MW_X1, MW_Y + 30, 10, 20, mixFilterX(),
              BG, LINE, 0x38bdf8);
+}
+static void drawMixEcho() {
+  int kx = ME_X0 + (int)(echoV * (ME_X1 - ME_X0));
+  drawSlider(ME_X0 - 22, MW_Y, ME_X1 - ME_X0 + 44, 62, ME_X0, ME_X1, MW_Y + 30, 10, 20, kx,
+             BG, LINE, 0xa78bfa);
 }
 static void drawMixer() {
   sliderForce = true;
@@ -1050,8 +1080,10 @@ static void drawMixer() {
   drawMixKits();
   drawDisc();
   for (int i = 0; i < FX_COUNT; i++) drawMixFx(i, false);
-  blitC(E_WAVE_BIG, 34, MW_Y + 30, BG);
+  blitC(E_WAVE, 18, MW_Y + 30, BG);
   drawMixFilter();
+  blitC(E_ECHO, 400, MW_Y + 30, BG);
+  drawMixEcho();
   sliderForce = false;
 }
 static void openMixer() {
@@ -1169,7 +1201,7 @@ static void barTap(int x) {
 }
 
 static void fxTap(int x) {
-  if (x >= PAD_X && x < PAD_X + FX_COUNT * (PAD_W + PAD_GAP)) {
+  if (x >= PAD_X && x < PAD_X + GRID_FX * (PAD_W + PAD_GAP)) {
     int i = (x - PAD_X) / (PAD_W + PAD_GAP);
     queueSound(Q_FX + i);
     drawPad(i, true);
@@ -1246,7 +1278,7 @@ static void serialTools() {
 }
 
 // Ce que le doigt a touché en se posant : décide de ce que fait le glissé.
-enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH, D_REPEAT };
+enum Drag { D_NONE, D_PAINT, D_FILTER, D_VOLUME, D_MFILTER, D_SCRATCH, D_REPEAT, D_MECHO };
 
 static Drag pressMain(int x, int y) {
   if (y < BAR_H) { barTap(x); return D_NONE; }
@@ -1309,11 +1341,11 @@ static Drag pressMixer(int x, int y) {
     return D_NONE;
   }
   if (y >= MF_Y && y < MF_Y + MF_H) {
-    int i = (x - 8) / (MF_W + 8);
+    int i = (x - MF_X) / (MF_W + MF_GAP);
     if (i >= 0 && i < FX_COUNT) { queueSound(Q_FX + i); drawMixFx(i, true); padHitUntil[i] = millis() + 180; }
     return D_NONE;
   }
-  if (y >= MW_Y - 4) return D_MFILTER;
+  if (y >= MW_Y - 4) return x < (MW_X1 + ME_X0) / 2 ? D_MFILTER : D_MECHO;
   return D_NONE;
 }
 
@@ -1378,6 +1410,7 @@ void setup() {
   uint32_t t0 = millis();
   synthBuild();
   hist = (float *)ps_calloc(HIST_N, sizeof(float));
+  echoBuf = (float *)ps_calloc(ECHO_N, sizeof(float));
   Serial.printf("Sons calculés en %lu ms, PSRAM libre %u Ko\n",
                 millis() - t0, ESP.getFreePsram() >> 10);
 
@@ -1442,6 +1475,9 @@ static void fingerAt(int id, int x, int y, uint32_t now, int shownStep) {
     drawFilter();
   } else if (drag == D_SCRATCH && mode == M_MIXER) {
     discMove(x, y);
+  } else if (drag == D_MECHO && mode == M_MIXER) {
+    echoV = constrain((float)(x - ME_X0) / (ME_X1 - ME_X0), 0.0f, 1.0f);
+    drawMixEcho();
   } else if (drag == D_MFILTER && mode == M_MIXER) {
     filterV = constrain((float)(x - MW_X0) / (MW_X1 - MW_X0), 0.0f, 1.0f);
     drawMixFilter();
@@ -1466,7 +1502,7 @@ void loop() {
   // minuteries d'affichage
   if (mode == M_MAIN) {
     if (clearArmed && now - clearArmedAt > 2500) { clearArmed = false; drawClear(); }
-    for (int i = 0; i < FX_COUNT; i++)
+    for (int i = 0; i < GRID_FX; i++)
       if (padHitUntil[i] && now > padHitUntil[i]) { padHitUntil[i] = 0; if (fxShown) drawPad(i, false); }
     if (labelFlash >= 0 && now > labelFlashUntil) { drawLabel(labelFlash); labelFlash = -1; }
   }

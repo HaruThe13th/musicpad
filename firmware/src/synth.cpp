@@ -270,10 +270,46 @@ static Sample fxSiren() {
   });
 }
 
+// Corne de DJ : trois coups, cuivre désaccordé et saturé.
+static Sample fxHorn() {
+  Osc o[3]; Biquad lp; lp.set(LP, 2600, 2);
+  static const float T0[3] = {0, 0.16f, 0.32f}, D[3] = {0.12f, 0.12f, 0.6f};
+  return render(1.0f, [&](float t) {
+    float g = 0;
+    for (int k = 0; k < 3; k++) {
+      float u = t - T0[k];
+      if (u >= 0 && u < D[k]) g = fminf(1, u / 0.01f) * (u > D[k] - 0.04f ? (D[k] - u) / 0.04f : 1);
+    }
+    float bend = t < 0.02f ? 0.94f : 1;   // l'attaque monte un peu, comme une vraie corne
+    float x = o[0].next(SAW, 466 * bend) + o[1].next(SAW, 470 * bend) + 0.7f * o[2].next(SAW, 233 * bend);
+    return tanhf(lp.run(x) * 1.5f) * g;
+  });
+}
+// Pièce de jeu vidéo : deux notes carrées, la seconde qui s'éteint.
+static Sample fxCoin() {
+  Osc o;
+  return render(0.6f, [&](float t) {
+    if (t < 0.08f) return o.next(SQUARE, 988) * 0.8f;
+    return o.next(SQUARE, 1319) * 0.8f * expRamp(1, 0.001f, t - 0.08f, 0.5f);
+  });
+}
+// Foule qui applaudit et crie : souffle filtré qui gonfle, avec des vagues au hasard.
+static Sample fxCrowd() {
+  Biquad b1, b2, lp; b1.set(BP, 900, 0.8f); b2.set(BP, 2200, 1.2f); lp.set(LP, 6000, 0);
+  Osc l1, l2;
+  return render(2.4f, [&](float t) {
+    float n = noise();
+    float x = b1.run(n) + 0.6f * b2.run(n) + 0.3f * lp.run(noise() * (noise() > 0.93f ? 3.0f : 0.3f));   // claquements
+    float wob = 0.75f + 0.15f * l1.next(SINE, 3.1f) + 0.1f * l2.next(SINE, 7.3f);
+    float g = t < 0.35f ? t / 0.35f : (t < 1.6f ? 1 : expRamp(1, 0.001f, t - 1.6f, 0.8f));
+    return x * wob * g;
+  });
+}
+
 static Sample fx[FX_COUNT];
 
 void synthBuild() {
-  scratch = (float *)ps_malloc(SR * 2 * sizeof(float));
+  scratch = (float *)ps_malloc(SR * 3 * sizeof(float));   // le plus long son fait 2,4 s
   for (int i = 0; i < 5; i++) {
     notes[KIT_ROBOT][i] = robotNote(NOTE_HZ[i]);
     notes[KIT_DISCO][i] = discoNote(NOTE_HZ[i]);
@@ -287,6 +323,7 @@ void synthBuild() {
   hat = makeHat();
   fx[0] = fxLaser(); fx[1] = fxRobot(); fx[2] = fxRocket(); fx[3] = fxBoom();
   fx[4] = fxBoing(); fx[5] = fxChord(); fx[6] = fxScratch(); fx[7] = fxSiren();
+  fx[8] = fxHorn(); fx[9] = fxCoin(); fx[10] = fxCrowd();
   free(scratch);
 }
 

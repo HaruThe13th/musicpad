@@ -31,6 +31,7 @@ EMOJIS = [
     ("E_FX_LASER", "⚡", 26), ("E_FX_ROBOT", "🤖", 26), ("E_FX_ROCKET", "🚀", 26), ("E_FX_BOOM", "💥", 26),
     ("E_FX_BOING", "🦘", 26), ("E_FX_CHORD", "🌈", 26), ("E_FX_SCRATCH", "💿", 26), ("E_FX_SIREN", "🚨", 26),
     ("E_WAVE", "🌊", 30),
+    ("E_FX_HORN", "📯", 26), ("E_FX_COIN", "🪙", 26), ("E_FX_CROWD", "🙌", 26), ("E_ECHO", "🏔️", 30),
     # fenêtres
     ("E_SAVE_T", "💾", 30), ("E_LOAD_T", "📂", 30), ("E_GEAR_T", "⚙️", 30), ("E_CLOSE", "✖️", 30),
     ("E_OK_BIG", "✅", 64), ("E_NOTE_BIG", "🎵", 64), ("E_OK", "✅", 24), ("E_NO", "❌", 24),
@@ -50,6 +51,7 @@ TEXTS = [
     ("T_FX_LASER", "Laser", 13), ("T_FX_ROBOT", "Robot", 13), ("T_FX_ROCKET", "Fusée", 13),
     ("T_FX_BOOM", "Boum", 13), ("T_FX_BOING", "Boing", 13), ("T_FX_CHORD", "Accord", 13),
     ("T_FX_SCRATCH", "Scratch", 13), ("T_FX_SIREN", "Sirène", 13),
+    ("T_FX_HORN", "Corne", 13), ("T_FX_COIN", "Pièce", 13), ("T_FX_CROWD", "Foule", 13),
     ("T_SAVE_TITLE", "Enregistrer ma boucle", 24), ("T_LOAD_TITLE", "Charger une boucle", 24),
     ("T_SETTINGS", "Paramètres", 24),
     ("T_REPLACE", "Remplacer", 24), ("T_BY_YOURS", "par ta boucle ?", 24),

@@ -18,7 +18,8 @@ void synthBuild();                       // calcule toute la banque (≈ 1 à 2 
 const Sample &rowSample(int row, int kit);
 float rowGain(int row);
 
-#define FX_COUNT 8   // Laser, Robot, Fusée, Boum, Boing, Accord, Scratch, Sirène
+#define FX_COUNT 11  // Laser, Robot, Fusée, Boum, Boing, Accord, Scratch, Sirène, Corne, Pièce, Foule
+#define GRID_FX 8    // la grille n'affiche que les 8 premiers ; la table de mixage les a tous
 const Sample &fxSample(int i);
 
 // Mélangeur : appelé depuis la tâche audio uniquement.
