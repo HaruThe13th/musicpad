@@ -217,7 +217,7 @@ static void audioTask(void *) {
           for (int r = 0; r < ROWS; r++)
             if (grid[r][step]) mixPlay(rowSample(r, kit), rowGain(r));
         } else {
-          // table de mixage : chaque boucle lancée joue avec sa propre ambiance, au même tempo
+          // table de mixage : les boucles lancées jouent ensemble dans l'ambiance choisie, au même tempo
           uint32_t onB = mixOn, fo = fadeOut & ~mixWant, fi = fadeIn;
           for (int sl = 0; sl < SLOTS; sl++) {
             if (!((onB >> sl) & 1) || !songs[sl].used) continue;
@@ -226,7 +226,7 @@ static void audioTask(void *) {
             else if ((fi >> sl) & 1) lg *= (step + 1) / (float)COLS;
             const Song &so = songs[sl];
             for (int r = 0; r < ROWS; r++)
-              if ((so.rows[r] >> step) & 1) mixPlay(rowSample(r, so.kit), rowGain(r) * lg);
+              if ((so.rows[r] >> step) & 1) mixPlay(rowSample(r, kit), rowGain(r) * lg);   // l'ambiance choisie, pour toutes
           }
         }
       }
