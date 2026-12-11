@@ -698,6 +698,29 @@ static void drawSettings() {
 static int mpX(int k) { return MP_X + (k % 4) * (MP_W + MP_GAP); }
 static int mpY(int k) { return MP_Y + (k / 4) * (MP_H + MP_GAP); }
 static void drawMixProgress(int k, int from, int to);
+// Bord seul d'un bouton dessiné par button(x, y, w, h, rad, …, bw) : exactement les mêmes
+// pixels que l'anneau entre ses deux rectangles arrondis, sans toucher l'intérieur.
+static bool inRound(int px, int py, int x, int y, int w, int h, int r) {
+  if (px < x || py < y || px >= x + w || py >= y + h) return false;
+  int cx = px < x + r ? x + r : px >= x + w - r ? x + w - r - 1 : px;
+  int cy = py < y + r ? y + r : py >= y + h - r ? y + h - r - 1 : py;
+  int dx = px - cx, dy = py - cy;
+  return dx * dx + dy * dy <= r * r;
+}
+static void drawRing(int x, int y, int w, int h, int rad, int bw, uint32_t color) {
+  uint16_t c = hex(color);
+  int ri = max(rad - bw, 1);
+  gfx->fillRect(x + rad, y, w - 2 * rad, bw, c);                 // haut
+  gfx->fillRect(x + rad, y + h - bw, w - 2 * rad, bw, c);        // bas
+  gfx->fillRect(x, y + rad, bw, h - 2 * rad, c);                 // gauche
+  gfx->fillRect(x + w - bw, y + rad, bw, h - 2 * rad, c);        // droite
+  const int cxs[2] = {x, x + w - rad}, cys[2] = {y, y + h - rad};
+  for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++)        // les quatre coins
+    for (int py = cys[b]; py < cys[b] + rad; py++)
+      for (int px = cxs[a]; px < cxs[a] + rad; px++)
+        if (inRound(px, py, x, y, w, h, rad) && !inRound(px, py, x + bw, y + bw, w - 2 * bw, h - 2 * bw, ri))
+          gfx->drawPixel(px, py, c);
+}
 static int mixNope = -1; static uint32_t mixNopeUntil = 0;
 static bool mixBlink = true;
 
@@ -827,7 +850,7 @@ static void mixerTick(uint32_t now) {
       if (!((pend >> sl) & 1)) continue;
       // seulement le bord : redessiner tout le pad le ferait clignoter
       uint32_t fill = BTN, c = mixBlink ? 0xfacc15 : fill;
-      for (int i = 0; i < 4; i++) gfx->drawRoundRect(mpX(k) + i, mpY(k) + i, MP_W - 2 * i, MP_H - 2 * i, 18 - i, hex(c));
+      drawRing(mpX(k), mpY(k), MP_W, MP_H, 18, 4, c);
     }
   }
   // curseur : seulement les deux segments qui changent, sur les pads qui jouent
