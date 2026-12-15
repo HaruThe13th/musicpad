@@ -1,0 +1,5 @@
+(version 1)
+# Les LED SK6812MINI-E se logent dans une découpe : leurs pattes touchent le bord.
+(rule "bord de carte"
+  (constraint edge_clearance (min 0.3mm))
+  (condition "!(A.memberOfFootprint('LED*') || B.memberOfFootprint('LED*'))"))

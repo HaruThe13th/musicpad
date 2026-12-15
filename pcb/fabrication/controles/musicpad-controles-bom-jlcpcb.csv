@@ -1,0 +1,13 @@
+Comment,Designator,Footprint,LCSC Part #,Quantité
+100n,"C1,C2,C4",C_0603_1608Metric,C14663,3
+1µ,C3,C_0603_1608Metric,C15849,1
+ADS1115,U1,MSOP-10_3x3mm_P0.5mm,C37593,1
+AS5600,U2,SOIC-8_3.9x4.9mm_P1.27mm,C79815,1
+TTP223-BA6,U3,SOT-23-6,C42422127,1
+M3,"H1,H2,H3,H4,H5,H6,H7",MountingHole_3.2mm_M3,,7
+Vers carte des pads,J1,JST_PH_B5B-PH-K_1x05_P2.00mm_Vertical,,1
+Plateau (doigt),J2,JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical,,1
+Filtre 10k lin,RV1,Potentiometer_Bourns_PTA6043_Single_Slide,,1
+Écho 10k lin,RV2,Potentiometer_Bourns_PTA6043_Single_Slide,,1
+Volume 10k lin,RV3,Potentiometer_Bourns_PTA6043_Single_Slide,,1
+Crossfader 10k lin,RV4,Potentiometer_Bourns_PTA4543_Single_Slide,,1
