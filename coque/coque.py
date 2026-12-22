@@ -3,10 +3,10 @@
 # Lancer :  freecad.cmd coque/coque.py      (depuis la racine du dépôt)
 # Sorties : coque/out/*.stl (à ouvrir dans Bambu Studio) et coque/out/coque.step
 #
-# Toutes les cotes sont en mm. Les cotes marquées « À MESURER » sont estimées
-# d'après la photo officielle Freenove (échelle prise sur la dalle 5" standard,
-# 120,7 x 75,8 mm de verre, 108 x 64,8 mm de zone active) : imprimer d'abord le
-# gabarit (out/gabarit.stl, ~15 min) et corriger ici avant d'imprimer la coque.
+# Toutes les cotes sont en mm. Les cotes marquées « RELEVÉ » sont mesurées dans les
+# STL du boîtier MakerWorld 3433103 (même carte) : trous, fenêtre, hauteur du verre.
+# Les cotes marquées « À MESURER » restent déduites de la photo Freenove, mise à
+# l'échelle sur l'entraxe relevé. Imprimer d'abord le gabarit (out/gabarit.stl).
 #
 # Repère, carte vue de face, écran vers le haut (z) :
 #   x vers la droite, y vers le haut de l'écran, z vers l'utilisateur.
@@ -18,15 +18,20 @@ import Part
 import Mesh
 
 # ---------------------------------------------------------------- carte
-PCB_W, PCB_H, PCB_T = 136.0, 82.2, 1.6      # À MESURER : largeur, hauteur du circuit
-HOLE_DX, HOLE_DY = 129.2, 75.3              # À MESURER : entraxe des trous de fixation
-HOLE_OFF = (PCB_W - HOLE_DX) / 2            # trous centrés sur la carte (≈ 3,4 mm du bord)
+HOLE_DX, HOLE_DY = 130.4, 77.6              # RELEVÉ : entraxe des 4 trous M3
+PCB_W, PCB_H, PCB_T = 137.5, 84.7, 1.6      # À MESURER (cavité du modèle relevé : 141 x 87,3)
+HOLE_OFF = (PCB_W - HOLE_DX) / 2            # trous centrés sur la carte
 HOLE_OFF_Y = (PCB_H - HOLE_DY) / 2
-GLASS_H_ABOVE_PCB = 5.5                     # À MESURER : dessus du verre au-dessus du circuit
-# zone active (pixels) mesurée depuis les bords du circuit :
-ACT_LEFT, ACT_RIGHT, ACT_TOP, ACT_BOTTOM = 14.4, 13.8, 7.4, 10.1   # À MESURER
+GLASS_H_ABOVE_PCB = 5.6                     # RELEVÉ : 7,5 colonne -> façade, moins circuit et jeu
+# zone active 108 x 64,8 (dalle 5" standard) ; centre par rapport au centre des trous :
+ACT_W, ACT_H = 108.0, 64.8
+ACT_CX, ACT_CY = 0.15, 1.35                 # RELEVÉ : centre de la fenêtre du modèle
+ACT_LEFT = PCB_W / 2 + ACT_CX - ACT_W / 2
+ACT_RIGHT = PCB_W / 2 - ACT_CX - ACT_W / 2
+ACT_TOP = PCB_H / 2 - ACT_CY - ACT_H / 2
+ACT_BOTTOM = PCB_H / 2 + ACT_CY - ACT_H / 2
 UNDER_PCB_CLEAR = 7.0                       # composants sous la carte (JST ~6 mm) + marge
-USB_Y_FROM_TOP = 41.7                       # À MESURER : centre de l'USB-C depuis le bord haut
+USB_Y_FROM_TOP = 42.1                       # À MESURER : centre de l'USB-C depuis le bord haut
 USB_Z_BELOW_PCB = 1.6                       # centre de l'USB-C sous la face inférieure du circuit
 
 # ---------------------------------------------------------------- pièces
@@ -40,7 +45,7 @@ SW_CUT_L, SW_CUT_H = 19.2, 13.2             # interrupteur à bascule KCD11 : d�
 WALL = 3.0           # épaisseur des parois (robuste pour un enfant)
 FLOOR = 2.5
 LID_T = 3.0          # épaisseur de la façade
-CLR = 1.0            # jeu autour du circuit
+CLR = 1.5            # jeu autour du circuit (sa taille exacte reste à mesurer)
 R_OUT = 8.0          # rayon des coins extérieurs
 R_IN = 2.5           # rayon des coins intérieurs (le circuit a des coins presque vifs)
 GLASS_GAP = 0.3      # jeu entre façade et verre
@@ -103,7 +108,7 @@ def make_tub():
     # haut-parleur couché sur le fond, grille dans le fond (pieds caoutchouc dessous)
     spk_x, spk_y = WALL + 12, WALL + 7
     rim = rbox(spk_x - 2, spk_y - 2, SPK_W + 4, SPK_H + 4, SPK_R + 2, FLOOR, 4)
-    rim = rim.cut(rbox(spk_x - 0.2, spk_y - 0.2, SPK_W + 0.4, SPK_H + 0.4, SPK_R, FLOOR, 4))
+    rim = rim.cut(rbox(spk_x - 0.6, spk_y - 0.6, SPK_W + 1.2, SPK_H + 1.2, SPK_R, FLOOR, 4))
     tub = tub.fuse(rim)
     gx0, gy0 = spk_x + SPK_W / 2, spk_y + SPK_H / 2
     holes = None
@@ -208,8 +213,9 @@ def check_fit(tub, lid):
     """Contrôle d'assemblage : aucune pièce ne doit toucher la coque."""
     parts = {
         "circuit": Part.makeBox(PCB_W, PCB_H, PCB_T, V(PCB_X0, PCB_Y0, Z_PCB)),
-        "verre": Part.makeBox(PCB_W - 2 * 7.6, PCB_H - 4.0 - 2.8, GLASS_H_ABOVE_PCB,
-                              V(PCB_X0 + 7.6, PCB_Y0 + 2.8, Z_PCB + PCB_T)),
+        "verre": Part.makeBox(122.2, 77.0, GLASS_H_ABOVE_PCB,       # logement relevé (maximum)
+                              V(PCB_X0 + PCB_W / 2 - 61.1, PCB_Y0 + PCB_H / 2 - 1.15 - 38.5,
+                                Z_PCB + PCB_T)),
         "composants": Part.makeBox(PCB_W - 2 * (HOLE_OFF + 4), PCB_H - 2 * (HOLE_OFF_Y + 4),
                                    UNDER_PCB_CLEAR - 1,
                                    V(PCB_X0 + HOLE_OFF + 4, PCB_Y0 + HOLE_OFF_Y + 4,

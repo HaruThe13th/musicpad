@@ -2,7 +2,7 @@
 
 Coque en deux pièces vissées, pensée pour un enfant : parois de 3 mm, façade qui recouvre le bord du verre, aucun clip à casser. Batterie interne rechargeable par USB-C, interrupteur à bascule, haut-parleur dans le fond, USB-C de la carte accessible pour le programmer.
 
-Hors-tout : **144 x 90 x 41 mm** (plus les pieds caoutchouc).
+Hors-tout : **146,5 x 94 x 41 mm** (plus les pieds caoutchouc).
 
 | Fichier | Rôle |
 |---|---|
@@ -20,20 +20,23 @@ freecad.cmd coque/coque.py
 
 Le script contrôle l'assemblage (carte, verre, piles, haut-parleur, chargeur, interrupteur) et affiche `assemblage : OK, aucune interférence` ou la liste des conflits.
 
-## 1. Mesurer d'abord (les cotes sont estimées)
+## 1. Vérifier avec le gabarit
 
-Freenove ne publie pas de plan coté de la carte, et la page MakerWorld ne donne pas les cotes en texte. Les valeurs de `coque.py` marquées « À MESURER » viennent de la photo officielle, mise à l'échelle sur la dalle 5" standard (verre 120,7 x 75,8 mm, zone active 108 x 64,8 mm). Elles peuvent être fausses de 1 à 2 mm.
+Relevé dans les STL du boîtier MakerWorld 3433103, conçu pour la même carte (cotes seulement, la forme n'est pas reprise) :
 
-1. Imprimer `out/gabarit.stl` et poser la carte dessus, écran vers le bas.
-2. Vérifier : les 4 trous tombent en face de ceux de la carte, la fenêtre encadre exactement les pixels allumés, l'encoche est en face de l'USB-C, le relief suit le bord du circuit.
-3. Au pied à coulisse, mesurer et corriger dans `coque.py` :
-   - `PCB_W`, `PCB_H` : largeur et hauteur du circuit ;
-   - `HOLE_DX`, `HOLE_DY` : entraxe des trous (bord à bord des trous + un diamètre) ;
-   - `GLASS_H_ABOVE_PCB` : du dessus du circuit au dessus du verre ;
-   - `ACT_*` : distance des pixels allumés à chaque bord du circuit ;
-   - `USB_Y_FROM_TOP` et `USB_Z_BELOW_PCB` : position de la prise USB-C ;
-   - `UNDER_PCB_CLEAR` : hauteur du plus haut composant sous la carte, + 1 mm ;
-   - `BAT_W`, `BAT_D`, `BAT_H` : le support de piles réellement acheté.
+| Cote | Valeur |
+|---|---|
+| Entraxe des 4 trous de fixation (vis M3) | **130,4 x 77,6 mm** |
+| Centre de l'écran par rapport au centre des trous | 0,15 mm à droite, 1,35 mm vers le haut |
+| Fenêtre du modèle | 109,8 x 66,4 mm (zone active : 108 x 64,8) |
+| Dessous du circuit -> dessous de la façade | 7,5 mm |
+| Cavité autour du circuit | 141 x 87,3 mm |
+
+Restent déduits de la photo Freenove, donc à mesurer : la taille du circuit (`PCB_W`, `PCB_H`, environ 137,5 x 84,7), la position de l'USB-C (`USB_Y_FROM_TOP`, `USB_Z_BELOW_PCB`) et la hauteur des composants sous la carte (`UNDER_PCB_CLEAR`). `BAT_*` dépend du support de piles acheté.
+
+1. Imprimer `out/gabarit.stl` et poser la carte dessus, dans le même sens (écran vers le haut, USB-C à gauche).
+2. Vérifier que des vis M3 passent dans les 4 trous, que le circuit tient dans le contour en relief et que l'encoche est en face de l'USB-C.
+3. Corriger `coque.py` si besoin et régénérer.
 
 ## 2. Ce qu'il faut acheter
 
