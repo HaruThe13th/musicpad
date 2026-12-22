@@ -105,6 +105,12 @@ def make_tub():
         if cb_depth > 0:
             tub = tub.cut(cyl(HEAD_D, -1, cb_depth + 1, x, y))
 
+    # la prise P7 « Speak » est tout près du trou bas gauche : colonne entaillée
+    # en haut, comme sur le modèle relevé (à 1,8 mm de l'axe de la vis)
+    hx0, hy0 = HOLES[0]
+    tub = tub.cut(Part.makeBox(POST_D, POST_D + 2, UNDER_PCB_CLEAR + 1,
+                               V(hx0 + 1.8, hy0 - POST_D / 2 - 1, Z_PCB - UNDER_PCB_CLEAR)))
+
     # haut-parleur couché sur le fond, grille dans le fond (pieds caoutchouc dessous)
     spk_x, spk_y = WALL + 12, WALL + 7
     rim = rbox(spk_x - 2, spk_y - 2, SPK_W + 4, SPK_H + 4, SPK_R + 2, FLOOR, 4)
